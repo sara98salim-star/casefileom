@@ -1,0 +1,407 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() == 'sara98salim@gmail.com' &&
+          request.auth.token.email_verified == true
+        ) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // 3. StoreConfig Validation Blueprint (Admin-only write)
+    function isValidStoreConfig(data) {
+      return data.keys().hasAll(['storeName', 'currency', 'storeLogoUrl']) &&
+        data.keys().hasOnly([
+          'storeName', 'tagline', 'ownerName', 'email', 'phone', 'whatsapp',
+          'city', 'country', 'currency', 'currencySymbol', 'currencyDecimals',
+          'storeLogoUrl', 'storeBannerUrl', 'storeBannerSize', 'storeBio', 'commercialRegister',
+          'riyadaNumber', 'vatNumber', 'vatRate', 'freeShippingThreshold',
+          'standardShippingFee', 'themeColor', 'announcementText', 'showAnnouncement',
+          'announcementScrolling', 'subBannerEnabled', 'subBannerText', 'subBannerBgColor', 'subBannerTextColor',
+          'enableBankTransfer', 'bankName', 'bankAccountName', 'bankAccountNumber', 'bankTransferPhone',
+          'bankIban', 'bankBranch', 'bankTransferInstructions',
+          'enableBank2', 'bank2Name', 'bank2AccountName', 'bank2AccountNumber', 'bank2Iban',
+          'enableThawani', 'enableOmanNet', 'enableApplePay', 'enableCards',
+          'enableCod', 'codFee',
+          'storewideDiscountActive', 'storewideDiscountPercent', 'storewideDiscountLabel',
+          'enableBogo', 'bogoType', 'bogoText', 'bogoMinQuantity',
+          'enableLoyalty', 'pointsPerOmr', 'omrPer100Points', 'minPointsToRedeem', 'customerLoyaltyPoints',
+          'primaryColor', 'primaryDark', 'accentColor', 'headerBgColor', 'footerBgColor',
+          'badge1Title', 'badge1Subtitle', 'badge1Enabled',
+          'badge2Title', 'badge2Subtitle', 'badge2Enabled',
+          'badge3Title', 'badge3Subtitle', 'badge3Enabled',
+          'badge4Title', 'badge4Subtitle', 'badge4Enabled',
+          'roomTitle', 'roomSubtitle', 'roomDescription', 'roomBadge',
+          'roomStatNumber', 'roomStatLabel', 'roomStatSub', 'roomCtaText', 'roomEnabled',
+          'supportPhone', 'supportEmail', 'supportWhatsapp', 'supportHours',
+          'supportAddress', 'supportResponseTime',
+          'footerAboutText', 'footerCopyrightText', 'showFooterLegalBadge', 'showFooterSocial',
+          'categories', 'faqs',
+          'enableAsyad', 'enableDalilee', 'enableOtolocker',
+          'asyadFee', 'dalileeFee', 'otolockerFee', 'deliveryDaysMuscat', 'deliveryDaysOther',
+          'heroBadgeText', 'heroTitle', 'heroSubtitle', 'heroCtaText',
+          'instagramUrl', 'tiktokUrl', 'twitterUrl',
+          'instagramBioTitle', 'instagramBioDesc', 'instagramHandle', 'instagramButtonText',
+          'customDomain', 'shortStoreUrl', 'maintenanceMode', 'maintenanceMessage',
+          'storeLanguage', 'maintenancePin', 'emailOrderAlerts',
+          'monthlySalesGoal', 'annualSalesGoal', 'monthlyOrdersGoal', 'annualOrdersGoal',
+          'vatEnabled', 'vatIncludedInPrices',
+          'enableGiftOptions', 'giftWrapEnabled', 'giftWrapFee', 'giftMessageEnabled', 'giftSectionLabel',
+          'customShippingMethods', 'shippingZones',
+          'useNewOmaniRialSymbol', 'customBadges',
+          'gccShippingEnabled', 'gccShippingFee', 'gccFreeShippingThreshold', 'gccCarrierName', 'gccDeliveryDays',
+          'internationalShippingEnabled', 'internationalShippingFee', 'internationalCarrierName', 'internationalDeliveryDays',
+          'footerPadding', 'showFooterBrandCol', 'showFooterQuickLinks', 'showFooterPoliciesCol',
+          'showFooterContactCol', 'showFooterPaymentBar', 'footerCustomNote',
+          'activeThemeId', 'headingFont', 'bodyFont', 'businessType', 'tradeName', 'businessRegion',
+          'stories', 'sallaApps', 'invoices', 'sections', 'notifications', 'welcomeOffer',
+          'updatedAt'
+        ]) &&
+        isNonEmptyString(data.storeName, 200) &&
+        isNonEmptyString(data.currency, 32) &&
+        data.storeLogoUrl is string && data.storeLogoUrl.size() <= 500000 &&
+        (!('storeBannerUrl' in data) || data.storeBannerUrl == null || (data.storeBannerUrl is string && data.storeBannerUrl.size() <= 600000)) &&
+        isOptionalString(data, 'activeThemeId', 40) &&
+        isOptionalString(data, 'headingFont', 80) &&
+        isOptionalString(data, 'bodyFont', 80) &&
+        isOptionalString(data, 'businessType', 200) &&
+        isOptionalString(data, 'tradeName', 200) &&
+        isOptionalString(data, 'businessRegion', 160) &&
+        (!('customShippingMethods' in data) || data.customShippingMethods == null || (data.customShippingMethods is list && data.customShippingMethods.size() <= 20 && (data.customShippingMethods.size() == 0 || data.customShippingMethods[0] is map))) &&
+        (!('shippingZones' in data) || data.shippingZones == null || (data.shippingZones is list && data.shippingZones.size() <= 60 && (data.shippingZones.size() == 0 || data.shippingZones[0] is map))) &&
+        (!('customBadges' in data) || data.customBadges == null || (data.customBadges is list && data.customBadges.size() <= 20 && (data.customBadges.size() == 0 || data.customBadges[0] is map))) &&
+        (!('welcomeOffer' in data) || data.welcomeOffer == null || (
+          data.welcomeOffer is map &&
+          data.welcomeOffer.keys().hasOnly([
+            'enabled', 'imageUrl', 'badgeText', 'title', 'subtitle',
+            'ctaText', 'disclaimerText', 'couponCode', 'floatingButtonText'
+          ])
+        )) &&
+        data.updatedAt == request.time;
+    }
+
+    // 4. CaseProduct Validation Blueprint
+    function isValidProduct(data, productId) {
+      return data.keys().hasAll([
+        'id', 'sku', 'title', 'subtitle', 'type', 'price', 'difficulty',
+        'playtime', 'playersCount', 'ageRating', 'rating', 'reviewsCount',
+        'stock', 'imageUrl', 'galleryImages', 'summary', 'crimeDescription',
+        'contents', 'evidenceList', 'suspects', 'solutionExplanation', 'tags'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'sku', 'title', 'subtitle', 'type', 'price', 'originalPrice',
+        'difficulty', 'playtime', 'playersCount', 'ageRating', 'rating', 'reviewsCount',
+        'stock', 'isFeatured', 'isBestSeller', 'imageUrl', 'galleryImages',
+        'summary', 'crimeDescription', 'contents', 'evidenceList', 'suspects',
+        'solutionExplanation', 'downloadFileSize', 'tags',
+        'barcode', 'relatedProductIds', 'discountEnabled', 'discountType',
+        'discountValue', 'discountStartDate', 'discountEndDate',
+        'minPurchaseQty', 'maxPurchaseQty', 'productBadge',
+        'digitalDeliveryUrl', 'digitalFileName', 'howToPlaySteps', 'categoryIds',
+        'updatedAt'
+      ]) &&
+      data.id == productId &&
+      isNonEmptyString(data.sku, 64) &&
+      isNonEmptyString(data.title, 400) &&
+      data.subtitle is string && data.subtitle.size() <= 600 &&
+      data.type in ['physical', 'digital'] &&
+      data.price is number && data.price >= 0 && data.price <= 10000 &&
+      (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0)) &&
+      isNonEmptyString(data.difficulty, 80) &&
+      isNonEmptyString(data.playtime, 160) &&
+      isNonEmptyString(data.playersCount, 160) &&
+      isNonEmptyString(data.ageRating, 32) &&
+      data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+      data.reviewsCount is int && data.reviewsCount >= 0 &&
+      data.stock is int && data.stock >= 0 &&
+      isNonEmptyString(data.imageUrl, 350000) &&
+      data.galleryImages is list && data.galleryImages.size() >= 1 && data.galleryImages.size() <= 8 &&
+      data.galleryImages[0] is string && data.galleryImages[0].size() <= 350000 &&
+      isNonEmptyString(data.summary, 4000) &&
+      data.crimeDescription is string && data.crimeDescription.size() <= 10000 &&
+      data.contents is list && data.contents.size() <= 30 &&
+      (data.contents.size() == 0 || data.contents[0] is string) &&
+      data.evidenceList is list && data.evidenceList.size() <= 30 &&
+      data.suspects is list && data.suspects.size() <= 20 &&
+      data.solutionExplanation is string && data.solutionExplanation.size() <= 10000 &&
+      isOptionalString(data, 'downloadFileSize', 160) &&
+      data.tags is list && data.tags.size() <= 20 &&
+      (data.tags.size() == 0 || data.tags[0] is string) &&
+      isOptionalString(data, 'barcode', 64) &&
+      (!('relatedProductIds' in data) || (data.relatedProductIds is list && data.relatedProductIds.size() <= 20 && (data.relatedProductIds.size() == 0 || data.relatedProductIds[0] is string))) &&
+      (!('discountEnabled' in data) || data.discountEnabled is bool) &&
+      (!('discountType' in data) || data.discountType in ['percent', 'fixed']) &&
+      (!('discountValue' in data) || (data.discountValue is number && data.discountValue >= 0)) &&
+      isOptionalString(data, 'discountStartDate', 32) &&
+      isOptionalString(data, 'discountEndDate', 32) &&
+      (!('minPurchaseQty' in data) || (data.minPurchaseQty is int && data.minPurchaseQty >= 1)) &&
+      (!('maxPurchaseQty' in data) || (data.maxPurchaseQty is int && data.maxPurchaseQty >= 0)) &&
+      (!('productBadge' in data) || data.productBadge in ['none', 'new', 'featured', 'hot', 'limited', 'bestseller']) &&
+      isOptionalString(data, 'digitalDeliveryUrl', 1000) &&
+      isOptionalString(data, 'digitalFileName', 300) &&
+      (!('howToPlaySteps' in data) || (data.howToPlaySteps is list && data.howToPlaySteps.size() <= 10 && (data.howToPlaySteps.size() == 0 || data.howToPlaySteps[0] is map))) &&
+      (!('categoryIds' in data) || (data.categoryIds is list && data.categoryIds.size() <= 20 && (data.categoryIds.size() == 0 || data.categoryIds[0] is string))) &&
+      data.updatedAt == request.time;
+    }
+
+    // 5. Order Validation Blueprints
+    function isValidOrderCustomer(c) {
+      return c is map &&
+        c.keys().hasAll(['fullName', 'phone', 'email', 'city']) &&
+        c.keys().hasOnly(['fullName', 'phone', 'email', 'country', 'city', 'address', 'shippingCompany']) &&
+        isNonEmptyString(c.fullName, 240) &&
+        isNonEmptyString(c.phone, 40) &&
+        isNonEmptyString(c.email, 160) &&
+        isOptionalString(c, 'country', 160) &&
+        isNonEmptyString(c.city, 160) &&
+        isOptionalString(c, 'address', 600) &&
+        isOptionalString(c, 'shippingCompany', 160);
+    }
+
+    function isValidOrderCreate(data, orderId) {
+      return data.keys().hasAll([
+        'id', 'createdAt', 'submittedAt', 'customer', 'items',
+        'subtotal', 'discount', 'shippingCost', 'vat', 'total',
+        'paymentMethod', 'paymentStatus', 'status'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'createdAt', 'submittedAt', 'updatedAt', 'customer', 'items',
+        'subtotal', 'discount', 'shippingCost', 'vat', 'total',
+        'paymentMethod', 'paymentStatus', 'status',
+        'trackingNumber', 'bankReferenceNumber', 'thawaniSessionId', 'thawaniInvoiceId', 'digitalDownloadTokens',
+        'isGift', 'giftRecipientName', 'giftMessage', 'giftWrapFee', 'orderNotes'
+      ]) &&
+      data.id == orderId &&
+      isNonEmptyString(data.createdAt, 40) &&
+      data.submittedAt == request.time &&
+      isValidOrderCustomer(data.customer) &&
+      data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
+      data.items[0] is map &&
+      data.subtotal is number && data.subtotal >= 0 &&
+      data.discount is number && data.discount >= 0 &&
+      data.shippingCost is number && data.shippingCost >= 0 &&
+      data.vat is number && data.vat >= 0 &&
+      data.total is number && data.total > 0 && data.total <= 100000 &&
+      data.paymentMethod in ['thawani', 'omannet', 'applepay', 'card', 'cod', 'bank_transfer'] &&
+      data.paymentStatus in ['paid', 'pending'] &&
+      data.status in ['new', 'processing'] &&
+      isOptionalString(data, 'trackingNumber', 120) &&
+      isOptionalString(data, 'bankReferenceNumber', 200) &&
+      isOptionalString(data, 'thawaniSessionId', 128) &&
+      isOptionalString(data, 'thawaniInvoiceId', 120) &&
+      (!('digitalDownloadTokens' in data) || (data.digitalDownloadTokens is list && data.digitalDownloadTokens.size() <= 50)) &&
+      (!('isGift' in data) || data.isGift is bool) &&
+      isOptionalString(data, 'giftRecipientName', 240) &&
+      isOptionalString(data, 'giftMessage', 1000) &&
+      isOptionalString(data, 'orderNotes', 1000) &&
+      (!('giftWrapFee' in data) || (data.giftWrapFee is number && data.giftWrapFee >= 0));
+    }
+
+    function isValidOrderUpdate(data) {
+      return data.keys().hasAll([
+        'id', 'createdAt', 'submittedAt', 'customer', 'items',
+        'subtotal', 'discount', 'shippingCost', 'vat', 'total',
+        'paymentMethod', 'paymentStatus', 'status', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'createdAt', 'submittedAt', 'updatedAt', 'customer', 'items',
+        'subtotal', 'discount', 'shippingCost', 'vat', 'total',
+        'paymentMethod', 'paymentStatus', 'status',
+        'trackingNumber', 'bankReferenceNumber', 'thawaniSessionId', 'thawaniInvoiceId', 'digitalDownloadTokens',
+        'isGift', 'giftRecipientName', 'giftMessage', 'giftWrapFee', 'orderNotes'
+      ]) &&
+      data.id == existing().id &&
+      data.createdAt == existing().createdAt &&
+      data.submittedAt == existing().submittedAt &&
+      data.customer == existing().customer &&
+      data.items == existing().items &&
+      data.total == existing().total &&
+      data.status in ['new', 'processing', 'shipped', 'delivered', 'cancelled'] &&
+      data.paymentStatus in ['paid', 'pending', 'failed'] &&
+      isOptionalString(data, 'trackingNumber', 120) &&
+      isOptionalString(data, 'thawaniSessionId', 128) &&
+      isOptionalString(data, 'thawaniInvoiceId', 120) &&
+      data.updatedAt == request.time;
+    }
+
+    // 6. OrderTracking Validation Blueprints (Non-PII)
+    function isValidOrderTrackingCreate(data, orderId) {
+      return data.keys().hasAll(['orderId', 'status', 'city', 'total', 'createdAt', 'submittedAt']) &&
+        data.keys().hasOnly(['orderId', 'status', 'city', 'total', 'trackingNumber', 'createdAt', 'submittedAt', 'updatedAt']) &&
+        data.orderId == orderId &&
+        data.status in ['new', 'processing'] &&
+        isNonEmptyString(data.city, 160) &&
+        data.total is number && data.total > 0 &&
+        isOptionalString(data, 'trackingNumber', 120) &&
+        isNonEmptyString(data.createdAt, 40) &&
+        data.submittedAt == request.time;
+    }
+
+    function isValidOrderTrackingUpdate(data) {
+      return data.keys().hasAll(['orderId', 'status', 'city', 'total', 'createdAt', 'submittedAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'status', 'city', 'total', 'trackingNumber', 'createdAt', 'submittedAt', 'updatedAt']) &&
+        data.orderId == existing().orderId &&
+        data.submittedAt == existing().submittedAt &&
+        data.status in ['new', 'processing', 'shipped', 'delivered', 'cancelled'] &&
+        isOptionalString(data, 'trackingNumber', 120) &&
+        data.updatedAt == request.time;
+    }
+
+    // 7. Coupon Validation Blueprint
+    function isValidCoupon(data, couponId) {
+      return data.keys().hasAll(['code', 'minPurchase', 'isActive', 'usageCount', 'expiryDate']) &&
+        data.keys().hasOnly(['code', 'discountPercent', 'discountAmount', 'minPurchase', 'isActive', 'usageCount', 'expiryDate']) &&
+        data.code == couponId &&
+        isNonEmptyString(data.code, 40) &&
+        (!('discountPercent' in data) || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100)) &&
+        (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0)) &&
+        data.minPurchase is number && data.minPurchase >= 0 &&
+        data.isActive is bool &&
+        data.usageCount is int && data.usageCount >= 0 &&
+        isNonEmptyString(data.expiryDate, 32);
+    }
+
+    // 8. Expense Validation Blueprint
+    function isValidExpense(data, expenseId) {
+      return data.keys().hasAll(['id', 'title', 'category', 'amount', 'date']) &&
+        data.keys().hasOnly(['id', 'title', 'category', 'amount', 'date', 'notes']) &&
+        data.id == expenseId &&
+        isNonEmptyString(data.title, 400) &&
+        isNonEmptyString(data.category, 120) &&
+        data.amount is number && data.amount > 0 &&
+        isNonEmptyString(data.date, 32) &&
+        isOptionalString(data, 'notes', 1000);
+    }
+
+    // 9. Review Validation Blueprint
+    function isValidReview(data, reviewId) {
+      return data.keys().hasAll(['id', 'author', 'city', 'caseTitle', 'rating', 'date', 'comment', 'verifiedBuyer']) &&
+        data.keys().hasOnly(['id', 'author', 'city', 'caseTitle', 'productId', 'rating', 'moodEmoji', 'feedbackTags', 'date', 'comment', 'verifiedBuyer', 'isVisible']) &&
+        data.id == reviewId &&
+        isNonEmptyString(data.author, 240) &&
+        isNonEmptyString(data.city, 160) &&
+        isNonEmptyString(data.caseTitle, 400) &&
+        isOptionalString(data, 'productId', 128) &&
+        data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+        isOptionalString(data, 'moodEmoji', 16) &&
+        (!('feedbackTags' in data) || (data.feedbackTags is list && data.feedbackTags.size() <= 8 && (data.feedbackTags.size() == 0 || (data.feedbackTags[0] is string && data.feedbackTags[0].size() <= 80)))) &&
+        isNonEmptyString(data.date, 80) &&
+        isNonEmptyString(data.comment, 2000) &&
+        data.verifiedBuyer is bool &&
+        (!('isVisible' in data) || data.isVisible is bool);
+    }
+
+    // --- Collection Rules ---
+
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    match /admins/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow list, write: if false;
+    }
+
+    match /storeConfig/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if false;
+      allow create: if isAdmin() && configId == 'public' && isValidStoreConfig(incoming());
+      allow update: if isAdmin() && configId == 'public' && isValidStoreConfig(incoming());
+      allow delete: if false;
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming(), productId);
+      allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming(), productId);
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    match /orders/{orderId} {
+      allow get: if isAdmin() && isValidId(orderId);
+      allow list: if isAdmin();
+      allow create: if isValidId(orderId) &&
+        isValidOrderCreate(incoming(), orderId) &&
+        existsAfter(/databases/$(database)/documents/orderTracking/$(orderId));
+      allow update: if isAdmin() && isValidId(orderId) &&
+        isValidOrderUpdate(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'trackingNumber', 'thawaniSessionId', 'thawaniInvoiceId', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    match /orderTracking/{orderId} {
+      allow get: if isValidId(orderId);
+      allow list: if false;
+      allow create: if isValidId(orderId) &&
+        isValidOrderTrackingCreate(incoming(), orderId) &&
+        existsAfter(/databases/$(database)/documents/orders/$(orderId));
+      allow update: if isAdmin() && isValidId(orderId) &&
+        isValidOrderTrackingUpdate(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'trackingNumber', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    match /coupons/{couponId} {
+      allow get: if isValidId(couponId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(couponId) && isValidCoupon(incoming(), couponId);
+      allow update: if isAdmin() && isValidId(couponId) && isValidCoupon(incoming(), couponId);
+      allow delete: if isAdmin() && isValidId(couponId);
+    }
+
+    match /expenses/{expenseId} {
+      allow get: if isAdmin() && isValidId(expenseId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(expenseId) && isValidExpense(incoming(), expenseId);
+      allow update: if isAdmin() && isValidId(expenseId) && isValidExpense(incoming(), expenseId);
+      allow delete: if isAdmin() && isValidId(expenseId);
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+      allow create: if isValidId(reviewId) &&
+        isValidReview(incoming(), reviewId) &&
+        (isAdmin() || (incoming().verifiedBuyer == false && (!('isVisible' in incoming()) || incoming().isVisible == true)));
+      allow update: if isAdmin() && isValidId(reviewId) && isValidReview(incoming(), reviewId);
+      allow delete: if isAdmin() && isValidId(reviewId);
+    }
+  }
+}

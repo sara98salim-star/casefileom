@@ -1,0 +1,6 @@
+{
+  "name": "ملف قضية | متجر ألعاب التحقيق والغموض - سلطنة عُمان",
+  "description": "منصة ومتجر إلكتروني متكامل لمشروع ملف قضية في سلطنة عُمان بالريال العُماني (ر.ع)، لألعاب التحقيق الجنائي والغموض الواقعية والرقمية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
