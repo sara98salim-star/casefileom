@@ -475,7 +475,8 @@ function serializeStoreConfig(settings: StoreSettings): Record<string, unknown> 
         ctaText: truncateUtf8(w.ctaText ?? '', 200),
         disclaimerText: truncateUtf8(w.disclaimerText ?? '', 800),
         couponCode: truncateUtf8(w.couponCode ?? '', 40),
-        floatingButtonText: truncateUtf8(w.floatingButtonText || 'اكتشف القضية', 120),
+        floatingButtonText: truncateUtf8(w.floatingButtonText || 'عرض المحقق', 120),
+        deliveryMode: w.deliveryMode === 'direct' ? 'direct' : 'whatsapp',
       };
     } else {
       delete payload.welcomeOffer;

@@ -51,12 +51,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     : 'rounded-xl';
 
   const mediaAspectClass = isNoir
-    ? 'aspect-16/10'
+    ? 'aspect-[4/3.4]'
     : isEditorial
-    ? 'aspect-4/3 sm:aspect-auto sm:w-44 md:w-52 sm:min-h-[195px] shrink-0'
-    : isHeritage || isModern
-    ? 'aspect-square'
-    : 'aspect-4/3';
+    ? 'aspect-square sm:aspect-auto sm:w-48 md:w-56 sm:min-h-[215px] shrink-0'
+    : 'aspect-square';
 
   return (
     <article

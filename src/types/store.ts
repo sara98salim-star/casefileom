@@ -235,6 +235,7 @@ export interface WelcomeOfferConfig {
   disclaimerText: string;
   couponCode: string;
   floatingButtonText: string;
+  deliveryMode?: 'whatsapp' | 'direct';
 }
 
 export interface NotificationSettings {

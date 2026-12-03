@@ -1150,7 +1150,7 @@ export const INITIAL_SETTINGS: StoreSettings = {
     orderDeliveredTemplate: 'مرحباً {customer_name}! 🎉\nتم تسليم طلبك بنجاح. نتمنى أن تستمتعوا بحل القضية وكشف القاتل الحقيقي، ويسعدنا تقييمكم للتجربة عبر موقعنا.\n📄 فاتورة الطلب: {invoice_link}'
   },
 
-  // Welcome Offer Popup Card & Floating Right-Side Button
+  // Welcome Offer Popup Card & Floating Corner Icon
   welcomeOffer: {
     enabled: true,
     imageUrl: '/src/assets/images/product_case_box_deluxe_1793955872923.jpg',
@@ -1160,6 +1160,7 @@ export const INITIAL_SETTINGS: StoreSettings = {
     ctaText: 'اضغط هنا وخذ كوبونك على الواتس',
     disclaimerText: '*بتعبئة هذا النموذج ستقوم بالتسجيل لتلقي رسائلنا على الواتس ويمكنك الالغاء في اي وقت',
     couponCode: 'CASE2FREE',
-    floatingButtonText: 'اكتشف القضية'
+    floatingButtonText: 'عرض المحقق',
+    deliveryMode: 'whatsapp'
   }
 };

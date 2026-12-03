@@ -1576,6 +1576,40 @@ export const QuickEditModal: React.FC<QuickEditModalProps> = ({
                   />
                 </div>
 
+                <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-2 text-xs">
+                  <label className="block font-bold text-stone-800">طريقة تسليم الكوبون:</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label className={`flex items-center gap-2 p-2 rounded-xl border cursor-pointer ${
+                      wOffer.deliveryMode !== 'direct'
+                        ? 'bg-emerald-50 border-emerald-400 text-emerald-950 font-bold'
+                        : 'bg-white border-stone-200 text-stone-700'
+                    }`}>
+                      <input
+                        type="radio"
+                        name="quickWelcomeDeliveryMode"
+                        checked={wOffer.deliveryMode !== 'direct'}
+                        onChange={() => updateW({ deliveryMode: 'whatsapp' })}
+                        className="accent-emerald-600"
+                      />
+                      <span>تحويل للواتساب (أعطيه في الواتس)</span>
+                    </label>
+                    <label className={`flex items-center gap-2 p-2 rounded-xl border cursor-pointer ${
+                      wOffer.deliveryMode === 'direct'
+                        ? 'bg-red-50 border-red-400 text-red-950 font-bold'
+                        : 'bg-white border-stone-200 text-stone-700'
+                    }`}>
+                      <input
+                        type="radio"
+                        name="quickWelcomeDeliveryMode"
+                        checked={wOffer.deliveryMode === 'direct'}
+                        onChange={() => updateW({ deliveryMode: 'direct' })}
+                        className="accent-red-800"
+                      />
+                      <span>إظهار الكوبون مباشرة بالموقع</span>
+                    </label>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block font-bold text-stone-700 mb-1">نص زر الإرسال</label>
@@ -1587,7 +1621,7 @@ export const QuickEditModal: React.FC<QuickEditModalProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-stone-700 mb-1">نص الزر العائم بعد الغلق (يمين الشاشة)</label>
+                    <label className="block font-bold text-stone-700 mb-1">وصف العلامة الصغيرة يسار الشاشة</label>
                     <input
                       type="text"
                       value={wOffer.floatingButtonText}
@@ -1598,7 +1632,9 @@ export const QuickEditModal: React.FC<QuickEditModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-bold text-stone-700 mb-1">كود الكوبون المرسل للعميل</label>
+                  <label className="block font-bold text-stone-700 mb-1">
+                    كود الكوبون {wOffer.deliveryMode !== 'direct' ? '(يُستخدم فقط لو اخترتِ التسليم المباشر)' : '(يظهر للعميل مباشرة)'}
+                  </label>
                   <input
                     type="text"
                     dir="ltr"

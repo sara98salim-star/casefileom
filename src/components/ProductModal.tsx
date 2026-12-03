@@ -165,7 +165,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             
             {/* Gallery Column */}
             <div className="md:col-span-6 space-y-4">
-              <div className="aspect-4/3 rounded-2xl overflow-hidden bg-stone-100 border border-stone-200 relative group shadow-sm">
+              <div className="aspect-[4/3.6] rounded-2xl overflow-hidden bg-stone-100 border border-stone-200 relative group shadow-sm">
                 <img
                   src={selectedImage}
                   alt={product.title}
@@ -208,7 +208,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                       key={idx}
                       type="button"
                       onClick={() => setSelectedImage(img)}
-                      className={`relative w-16 h-16 rounded-xl overflow-hidden border-2 shrink-0 transition-all cursor-pointer ${
+                      className={`relative w-20 h-20 rounded-xl overflow-hidden border-2 shrink-0 transition-all cursor-pointer ${
                         selectedImage === img
                           ? 'border-red-800 scale-95 shadow-md'
                           : 'border-stone-200 opacity-70 hover:opacity-100'

@@ -5774,10 +5774,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div>
                       <h3 className="font-black text-base text-stone-900 flex items-center gap-2">
                         <Gift className="w-5 h-5 text-red-800" />
-                        <span>بطاقة العرض الترحيبية وزر «اكتشف القضية»</span>
+                        <span>بطاقة العرض الترحيبية «يا محقق عرضك ينتظرك»</span>
                       </h3>
                       <p className="text-[11px] text-stone-500 mt-0.5">
-                        تظهر للزوار عند فتح الصفحة ويمكنهم إغلاقها من علامة الإكس لتتحول إلى زر عائم على يمين الشاشة
+                        تظهر للزوار بحجم مدمج عند فتح الصفحة وعند إغلاقها تتحول إلى علامة صغيرة أسفل يسار الشاشة
                       </p>
                     </div>
                     <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-stone-900 bg-stone-50 px-3 py-1.5 rounded-xl border border-stone-200">
@@ -5838,6 +5838,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     {/* Text & Coupon Fields */}
                     <div className="md:col-span-7 space-y-3 text-xs">
+                      <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-2">
+                        <label className="block font-bold text-stone-800">طريقة تسليم الكوبون بعد الضغط:</label>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <label className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                            wOffer.deliveryMode !== 'direct'
+                              ? 'bg-emerald-50 border-emerald-400 text-emerald-950 font-bold'
+                              : 'bg-white border-stone-200 text-stone-700'
+                          }`}>
+                            <input
+                              type="radio"
+                              name="welcomeOfferDeliveryMode"
+                              checked={wOffer.deliveryMode !== 'direct'}
+                              onChange={() => updateW({ deliveryMode: 'whatsapp' })}
+                              className="accent-emerald-600"
+                            />
+                            <span>تحويل للواتساب (تسليم الكوبون في الواتس)</span>
+                          </label>
+                          <label className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                            wOffer.deliveryMode === 'direct'
+                              ? 'bg-red-50 border-red-400 text-red-950 font-bold'
+                              : 'bg-white border-stone-200 text-stone-700'
+                          }`}>
+                            <input
+                              type="radio"
+                              name="welcomeOfferDeliveryMode"
+                              checked={wOffer.deliveryMode === 'direct'}
+                              onChange={() => updateW({ deliveryMode: 'direct' })}
+                              className="accent-red-800"
+                            />
+                            <span>إظهار وتفعيل الكوبون مباشرة بالموقع</span>
+                          </label>
+                        </div>
+                      </div>
+
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label className="block font-bold text-stone-700 mb-1">الشارة فوق الصورة</label>
@@ -5849,7 +5883,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           />
                         </div>
                         <div>
-                          <label className="block font-bold text-stone-700 mb-1">كود الكوبون المرسل للعميل</label>
+                          <label className="block font-bold text-stone-700 mb-1">
+                            كود الكوبون {wOffer.deliveryMode !== 'direct' ? '(مخفي عند التحويل للواتساب)' : '(يظهر للعميل مباشرة)'}
+                          </label>
                           <input
                             type="text"
                             dir="ltr"
@@ -5891,7 +5927,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           />
                         </div>
                         <div>
-                          <label className="block font-bold text-stone-700 mb-1">نص الزر العائم يمين الشاشة بعد الغلق</label>
+                          <label className="block font-bold text-stone-700 mb-1">وصف العلامة الصغيرة يسار الشاشة بعد الغلق</label>
                           <input
                             type="text"
                             value={wOffer.floatingButtonText}
