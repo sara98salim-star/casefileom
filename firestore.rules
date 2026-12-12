@@ -52,7 +52,7 @@ service cloud.firestore {
           'storeLogoUrl', 'storeBannerUrl', 'storeBannerSize', 'storeBio', 'commercialRegister',
           'riyadaNumber', 'vatNumber', 'vatRate', 'freeShippingThreshold',
           'standardShippingFee', 'themeColor', 'announcementText', 'showAnnouncement',
-          'announcementScrolling', 'subBannerEnabled', 'subBannerText', 'subBannerBgColor', 'subBannerTextColor',
+          'announcementScrolling', 'announcementMotion', 'subBannerEnabled', 'subBannerText', 'subBannerBgColor', 'subBannerTextColor',
           'enableBankTransfer', 'bankName', 'bankAccountName', 'bankAccountNumber', 'bankTransferPhone',
           'bankIban', 'bankBranch', 'bankTransferInstructions',
           'enableBank2', 'bank2Name', 'bank2AccountName', 'bank2AccountNumber', 'bank2Iban',
@@ -88,6 +88,9 @@ service cloud.firestore {
           'internationalShippingEnabled', 'internationalShippingFee', 'internationalCarrierName', 'internationalDeliveryDays',
           'footerPadding', 'showFooterBrandCol', 'showFooterQuickLinks', 'showFooterPoliciesCol',
           'showFooterContactCol', 'showFooterPaymentBar', 'footerCustomNote',
+          'footerHelpTitle', 'showFooterShippingLink', 'footerShippingTitle', 'footerShippingText',
+          'showFooterReturnPrivacyLink', 'footerReturnPrivacyTitle', 'footerReturnPrivacyText',
+          'orderSuccessTitle', 'orderSuccessMessage',
           'activeThemeId', 'headingFont', 'bodyFont', 'businessType', 'tradeName', 'businessRegion',
           'stories', 'sallaApps', 'invoices', 'sections', 'notifications', 'welcomeOffer',
           'updatedAt'
@@ -102,6 +105,14 @@ service cloud.firestore {
         isOptionalString(data, 'businessType', 200) &&
         isOptionalString(data, 'tradeName', 200) &&
         isOptionalString(data, 'businessRegion', 160) &&
+        isOptionalString(data, 'footerHelpTitle', 120) &&
+        isOptionalString(data, 'footerShippingTitle', 160) &&
+        isOptionalString(data, 'footerShippingText', 1500) &&
+        isOptionalString(data, 'footerReturnPrivacyTitle', 160) &&
+        isOptionalString(data, 'footerReturnPrivacyText', 1500) &&
+        isOptionalString(data, 'orderSuccessTitle', 240) &&
+        isOptionalString(data, 'orderSuccessMessage', 1500) &&
+        (!('announcementMotion' in data) || data.announcementMotion in ['marquee', 'static']) &&
         (!('customShippingMethods' in data) || data.customShippingMethods == null || (data.customShippingMethods is list && data.customShippingMethods.size() <= 20 && (data.customShippingMethods.size() == 0 || data.customShippingMethods[0] is map))) &&
         (!('shippingZones' in data) || data.shippingZones == null || (data.shippingZones is list && data.shippingZones.size() <= 60 && (data.shippingZones.size() == 0 || data.shippingZones[0] is map))) &&
         (!('customBadges' in data) || data.customBadges == null || (data.customBadges is list && data.customBadges.size() <= 20 && (data.customBadges.size() == 0 || data.customBadges[0] is map))) &&
@@ -109,9 +120,10 @@ service cloud.firestore {
           data.welcomeOffer is map &&
           data.welcomeOffer.keys().hasOnly([
             'enabled', 'imageUrl', 'badgeText', 'title', 'subtitle',
-            'ctaText', 'disclaimerText', 'couponCode', 'floatingButtonText', 'deliveryMode'
+            'ctaText', 'disclaimerText', 'couponCode', 'floatingButtonText', 'deliveryMode', 'whatsappMessage'
           ]) &&
-          (!('deliveryMode' in data.welcomeOffer) || data.welcomeOffer.deliveryMode in ['whatsapp', 'direct'])
+          (!('deliveryMode' in data.welcomeOffer) || data.welcomeOffer.deliveryMode in ['whatsapp', 'direct']) &&
+          (!('whatsappMessage' in data.welcomeOffer) || (data.welcomeOffer.whatsappMessage is string && data.welcomeOffer.whatsappMessage.size() <= 800))
         )) &&
         data.updatedAt == request.time;
     }
@@ -132,7 +144,7 @@ service cloud.firestore {
         'solutionExplanation', 'downloadFileSize', 'tags',
         'barcode', 'relatedProductIds', 'discountEnabled', 'discountType',
         'discountValue', 'discountStartDate', 'discountEndDate',
-        'minPurchaseQty', 'maxPurchaseQty', 'productBadge',
+        'minPurchaseQty', 'maxPurchaseQty', 'productBadge', 'customBadgeLabel', 'isHidden',
         'digitalDeliveryUrl', 'digitalFileName', 'howToPlaySteps', 'categoryIds',
         'updatedAt'
       ]) &&
@@ -172,7 +184,9 @@ service cloud.firestore {
       isOptionalString(data, 'discountEndDate', 32) &&
       (!('minPurchaseQty' in data) || (data.minPurchaseQty is int && data.minPurchaseQty >= 1)) &&
       (!('maxPurchaseQty' in data) || (data.maxPurchaseQty is int && data.maxPurchaseQty >= 0)) &&
-      (!('productBadge' in data) || data.productBadge in ['none', 'new', 'featured', 'hot', 'limited', 'bestseller']) &&
+      (!('productBadge' in data) || data.productBadge in ['none', 'sale', 'featured', 'bestseller', 'limited', 'exclusive', 'hot', 'new', 'custom']) &&
+      isOptionalString(data, 'customBadgeLabel', 60) &&
+      (!('isHidden' in data) || data.isHidden is bool) &&
       isOptionalString(data, 'digitalDeliveryUrl', 1000) &&
       isOptionalString(data, 'digitalFileName', 300) &&
       (!('howToPlaySteps' in data) || (data.howToPlaySteps is list && data.howToPlaySteps.size() <= 10 && (data.howToPlaySteps.size() == 0 || data.howToPlaySteps[0] is map))) &&

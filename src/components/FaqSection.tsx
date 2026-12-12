@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronDown, HelpCircle, Edit3, Plus, Sparkles } from 'lucide-react';
+import { ChevronDown, HelpCircle, Edit3 } from 'lucide-react';
 import { FaqItem, StoreSettings } from '../types/store';
 
 interface FaqSectionProps {
@@ -15,7 +15,7 @@ export const FaqSection: React.FC<FaqSectionProps> = ({
   isQuickEdit,
   onOpenQuickEditFaq
 }) => {
-  const [openId, setOpenId] = useState<string | null>(faqs[0]?.id || null);
+  const [openId, setOpenId] = useState<string | null>(null);
 
   const visibleFaqs = faqs.filter(f => f.isVisible !== false);
 
@@ -26,14 +26,9 @@ export const FaqSection: React.FC<FaqSectionProps> = ({
       <div className="space-y-6">
         {/* Section Header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[var(--kshk-border)] pb-4">
-          <div className="space-y-1">
-            <h2 className="font-heading text-xl sm:text-2xl font-bold tracking-tight text-[var(--kshk-fg)]">
-              الأسئلة الشائعة حول {settings.storeName || 'ملف قضية'}
-            </h2>
-            <p className="text-xs sm:text-sm text-[var(--kshk-muted)]">
-              كل ما تود معرفته عن طريقة اللعب، الشحن والتوصيل في عُمان، والملفات الرقمية الفورية
-            </p>
-          </div>
+          <h2 className="font-heading text-xl sm:text-2xl font-bold tracking-tight text-[var(--kshk-fg)]">
+            الأسئلة الشائعة
+          </h2>
 
           {isQuickEdit && onOpenQuickEditFaq && (
             <button

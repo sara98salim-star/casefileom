@@ -1814,13 +1814,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 <Check className="w-8 h-8" />
               </div>
 
-              {/* Success Header */}
-              <div className="space-y-1">
+              {/* Success Header (Customizable by Merchant) */}
+              <div className="space-y-2 max-w-md mx-auto">
                 <h4 className="text-xl font-black text-stone-900">
-                  تم استلام طلبك بنجاح!
+                  {settings.orderSuccessTitle?.trim() || 'شكراً لطلبك من "ملف قضية"!'}
                 </h4>
-                <p className="text-xs text-stone-600">
-                  احتفظ بالرقم المرجعي أدناه لمتابعة طلبك وإرسال إيصال التحويل عبر الواتساب
+                <p className="text-xs sm:text-sm text-stone-700 leading-relaxed whitespace-pre-line font-medium">
+                  {settings.orderSuccessMessage?.trim() ||
+                    'تم تأكيد طلبك بنجاح\nيجري الآن تجهيز ملف القضية الخاص بك، وستصلك تفاصيل التسليم خلال دقائق.\nهل أنت مستعد لكشف الحقيقة؟ 🔍'}
                 </p>
               </div>
 

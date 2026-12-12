@@ -27,8 +27,7 @@ export const Footer: React.FC<FooterProps> = ({
   }, [settings.storeLogoUrl]);
 
   const showNotice = (msg: string) => {
-    setPolicyNotice(msg);
-    setTimeout(() => setPolicyNotice(null), 6000);
+    setPolicyNotice((prev) => (prev === msg ? null : msg));
   };
 
   const paddingClasses =
@@ -177,37 +176,45 @@ export const Footer: React.FC<FooterProps> = ({
               </div>
             )}
 
-            {/* Policies & Help */}
+            {/* Policies & Help (Merchant Customizable) */}
             {showPoliciesCol && (
               <div className="space-y-3">
                 <h4 className="font-heading text-xs font-bold text-white/75">
-                  المساعدة
+                  {settings.footerHelpTitle?.trim() || 'المساعدة'}
                 </h4>
                 <ul className="space-y-2.5 text-white/80 text-sm">
-                  <li>
-                    <a
-                      href="#shipping"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        showNotice('الشحن والتوصيل: نشحن في سلطنة عُمان عبر أسياد إكسبريس ودليلي (1-3 أيام عمل)، وشحن سريع لدول الخليج.');
-                      }}
-                      className="hover:text-white transition-colors"
-                    >
-                      الشحن والتوصيل
-                    </a>
-                  </li>
-                  <li>
-                    <a
-                      href="#refund"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        showNotice('سياسة الاسترجاع: نظراً لطبيعة ألعاب الغموض، لا يمكن استرجاع الملفات بعد فتح الختم أو تحميل النسخة الرقمية.');
-                      }}
-                      className="hover:text-white transition-colors"
-                    >
-                      المرتجعات والخصوصية
-                    </a>
-                  </li>
+                  {settings.showFooterShippingLink !== false && (
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          showNotice(
+                            settings.footerShippingText?.trim() ||
+                              'نشحن في سلطنة عُمان عبر جيناكم وأسياد إكسبريس (1-3 أيام عمل)، وشحن سريع لدول الخليج.'
+                          )
+                        }
+                        className="hover:text-white transition-colors cursor-pointer text-right"
+                      >
+                        {settings.footerShippingTitle?.trim() || 'الشحن والتوصيل'}
+                      </button>
+                    </li>
+                  )}
+                  {settings.showFooterReturnPrivacyLink !== false && (
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          showNotice(
+                            settings.footerReturnPrivacyText?.trim() ||
+                              'سياسة الاسترجاع والخصوصية: نظراً لطبيعة ألعاب الغموض، لا يمكن استرجاع الملفات بعد فتح الختم أو تحميل النسخة الرقمية، وبياناتك محفوظة بسرية تامة.'
+                          )
+                        }
+                        className="hover:text-white transition-colors cursor-pointer text-right"
+                      >
+                        {settings.footerReturnPrivacyTitle?.trim() || 'المرتجعات والخصوصية'}
+                      </button>
+                    </li>
+                  )}
                   {onOpenContact && (
                     <li>
                       <button
@@ -221,7 +228,15 @@ export const Footer: React.FC<FooterProps> = ({
                   )}
                 </ul>
                 {policyNotice && (
-                  <div className="p-2.5 rounded-lg bg-white/15 border border-white/25 text-white text-xs leading-relaxed">
+                  <div className="p-2.5 rounded-lg bg-white/15 border border-white/25 text-white text-xs leading-relaxed whitespace-pre-line relative">
+                    <button
+                      type="button"
+                      onClick={() => setPolicyNotice(null)}
+                      className="float-left text-white/70 hover:text-white font-bold px-1 cursor-pointer"
+                      aria-label="إغلاق"
+                    >
+                      ×
+                    </button>
                     {policyNotice}
                   </div>
                 )}
@@ -268,21 +283,141 @@ export const Footer: React.FC<FooterProps> = ({
           </div>
 
           {showPaymentBar && (
-            <div className="flex flex-wrap items-center gap-6">
+            <div className="flex flex-wrap items-center gap-4">
               <div className="flex flex-col gap-1.5">
                 <span className="text-[10px] font-semibold tracking-wider uppercase text-white/65">
-                  طرق الدفع
+                  طرق الدفع المعتمدة
                 </span>
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="px-2.5 py-1 rounded-md bg-white text-[11px] text-[#0B1220] font-bold">
-                    Apple Pay
-                  </span>
-                  <span className="px-2.5 py-1 rounded-md bg-white text-[11px] text-[#0B1220] font-bold">
-                    Visa / Mastercard
-                  </span>
+                <div className="flex items-center gap-2 flex-wrap" dir="ltr">
+                  {/* Apple Pay Visual Card */}
+                  {settings.enableApplePay !== false && (
+                    <span
+                      title="Apple Pay"
+                      className="h-8 px-2.5 rounded-md bg-white border border-stone-200/80 shadow-xs inline-flex items-center justify-center"
+                    >
+                      <svg viewBox="0 0 64 26" className="h-4.5 w-auto" aria-label="Apple Pay">
+                        <path
+                          fill="#111827"
+                          d="M13.5 6.8c.7-.8 1.1-1.9 1-3-.9.1-2.1.6-2.7 1.4-.6.7-1.1 1.8-.9 2.9 1 .1 2-.5 2.6-1.3zm.9 1.6c-1.5-.1-2.8.8-3.5.8-.7 0-1.8-.8-3-.8-1.5 0-2.9.9-3.7 2.2-1.6 2.8-.4 6.9 1.1 9.1.7 1.1 1.6 2.3 2.8 2.2 1.1 0 1.6-.7 2.9-.7 1.3 0 1.7.7 2.9.7 1.2 0 2-1.1 2.7-2.2.8-1.2 1.2-2.4 1.2-2.5-.1 0-2.3-.9-2.3-3.5 0-2.2 1.8-3.2 1.9-3.3-1-1.6-2.6-1.9-3-2z"
+                        />
+                        <text
+                          x="24"
+                          y="19"
+                          fill="#111827"
+                          fontSize="13.5"
+                          fontWeight="700"
+                          fontFamily="system-ui, -apple-system, sans-serif"
+                        >
+                          Pay
+                        </text>
+                      </svg>
+                    </span>
+                  )}
+
+                  {/* Visa Visual Card */}
+                  {settings.enableCards !== false && (
+                    <span
+                      title="Visa"
+                      className="h-8 px-2.5 rounded-md bg-white border border-stone-200/80 shadow-xs inline-flex items-center justify-center"
+                    >
+                      <svg viewBox="0 0 60 22" className="h-4 w-auto" aria-label="Visa">
+                        <text
+                          x="5"
+                          y="17.5"
+                          fill="#1A1F71"
+                          fontSize="17"
+                          fontWeight="900"
+                          fontStyle="italic"
+                          fontFamily="system-ui, -apple-system, sans-serif"
+                          letterSpacing="0.5"
+                        >
+                          VISA
+                        </text>
+                      </svg>
+                    </span>
+                  )}
+
+                  {/* Mastercard Visual Card */}
+                  {settings.enableCards !== false && (
+                    <span
+                      title="Mastercard"
+                      className="h-8 px-2.5 rounded-md bg-white border border-stone-200/80 shadow-xs inline-flex items-center justify-center"
+                    >
+                      <svg viewBox="0 0 42 26" className="h-5 w-auto" aria-label="Mastercard">
+                        <circle cx="15" cy="13" r="9.5" fill="#EB001B" />
+                        <circle cx="27" cy="13" r="9.5" fill="#F79E1B" fillOpacity="0.92" />
+                      </svg>
+                    </span>
+                  )}
+
+                  {/* OmanNet / Thawani Card */}
+                  {settings.enableOmanNet !== false && (
+                    <span
+                      title="OmanNet"
+                      className="h-8 px-2.5 rounded-md bg-white border border-stone-200/80 shadow-xs inline-flex items-center justify-center"
+                    >
+                      <svg viewBox="0 0 82 24" className="h-4.5 w-auto" aria-label="OmanNet">
+                        <rect x="2" y="4" width="6" height="16" rx="1.5" fill="#b51a00" />
+                        <rect x="10" y="4" width="4" height="16" rx="1.5" fill="#15803d" />
+                        <text
+                          x="18"
+                          y="16.5"
+                          fill="#0B1220"
+                          fontSize="11.5"
+                          fontWeight="800"
+                          fontFamily="system-ui, -apple-system, sans-serif"
+                        >
+                          OmanNet
+                        </text>
+                      </svg>
+                    </span>
+                  )}
+
+                  {/* Bank Transfer Visual Badge */}
                   {settings.enableBankTransfer !== false && (
-                    <span className="px-2.5 py-1 rounded-md bg-white text-[11px] text-[#b51a00] font-bold">
-                      التحويل البنكي
+                    <span
+                      title="التحويل البنكي"
+                      className="h-8 px-2.5 rounded-md bg-white border border-stone-200/80 shadow-xs inline-flex items-center justify-center"
+                    >
+                      <svg viewBox="0 0 88 24" className="h-4.5 w-auto" aria-label="التحويل البنكي">
+                        <path
+                          fill="#b51a00"
+                          d="M12 3L3 7.5V9h18V7.5L12 3zm-6 7.5v6h2v-6H6zm5 0v6h2v-6h-2zm5 0v6h2v-6h-2zM3 18v2h18v-2H3z"
+                        />
+                        <text
+                          x="26"
+                          y="16"
+                          fill="#0B1220"
+                          fontSize="10.5"
+                          fontWeight="800"
+                          fontFamily="system-ui, sans-serif"
+                        >
+                          تحويل بنكي
+                        </text>
+                      </svg>
+                    </span>
+                  )}
+
+                  {/* Cash On Delivery Visual Badge */}
+                  {settings.enableCod && (
+                    <span
+                      title="الدفع عند الاستلام"
+                      className="h-8 px-2.5 rounded-md bg-white border border-stone-200/80 shadow-xs inline-flex items-center justify-center"
+                    >
+                      <svg viewBox="0 0 86 24" className="h-4.5 w-auto" aria-label="عند الاستلام">
+                        <rect x="3" y="6" width="16" height="12" rx="2" fill="none" stroke="#15803d" strokeWidth="1.8" />
+                        <circle cx="11" cy="12" r="2.5" fill="#15803d" />
+                        <text
+                          x="23"
+                          y="16"
+                          fill="#0B1220"
+                          fontSize="10"
+                          fontWeight="800"
+                          fontFamily="system-ui, sans-serif"
+                        >
+                          عند الاستلام
+                        </text>
+                      </svg>
                     </span>
                   )}
                 </div>

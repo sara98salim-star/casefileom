@@ -76,7 +76,7 @@ const ALLOWED_STORE_CONFIG_KEYS = new Set([
   'storeLogoUrl', 'storeBannerUrl', 'storeBannerSize', 'storeBio', 'commercialRegister',
   'riyadaNumber', 'vatNumber', 'vatRate', 'vatEnabled', 'vatIncludedInPrices',
   'freeShippingThreshold', 'standardShippingFee', 'themeColor', 'announcementText', 'showAnnouncement',
-  'announcementScrolling', 'subBannerEnabled', 'subBannerText', 'subBannerBgColor', 'subBannerTextColor',
+  'announcementScrolling', 'announcementMotion', 'subBannerEnabled', 'subBannerText', 'subBannerBgColor', 'subBannerTextColor',
   'storeLanguage', 'maintenancePin', 'emailOrderAlerts',
   'monthlySalesGoal', 'annualSalesGoal', 'monthlyOrdersGoal', 'annualOrdersGoal',
   'enableGiftOptions', 'giftWrapEnabled', 'giftWrapFee', 'giftMessageEnabled', 'giftSectionLabel',
@@ -111,6 +111,9 @@ const ALLOWED_STORE_CONFIG_KEYS = new Set([
   'internationalShippingEnabled', 'internationalShippingFee', 'internationalCarrierName', 'internationalDeliveryDays',
   'footerPadding', 'showFooterBrandCol', 'showFooterQuickLinks', 'showFooterPoliciesCol',
   'showFooterContactCol', 'showFooterPaymentBar', 'footerCustomNote',
+  'footerHelpTitle', 'showFooterShippingLink', 'footerShippingTitle', 'footerShippingText',
+  'showFooterReturnPrivacyLink', 'footerReturnPrivacyTitle', 'footerReturnPrivacyText',
+  'orderSuccessTitle', 'orderSuccessMessage',
   'activeThemeId', 'headingFont', 'bodyFont', 'businessType', 'tradeName', 'businessRegion',
   'stories', 'sallaApps', 'invoices', 'sections', 'notifications', 'welcomeOffer'
 ]);
@@ -149,6 +152,13 @@ const OPTIONAL_STRING_LIMITS: Record<string, number> = {
   maintenancePin: 32,
   giftSectionLabel: 300,
   footerCustomNote: 600,
+  footerHelpTitle: 120,
+  footerShippingTitle: 160,
+  footerShippingText: 1500,
+  footerReturnPrivacyTitle: 160,
+  footerReturnPrivacyText: 1500,
+  orderSuccessTitle: 240,
+  orderSuccessMessage: 1500,
   gccCarrierName: 200,
   gccDeliveryDays: 200,
   internationalCarrierName: 200,
@@ -357,6 +367,9 @@ function serializeStoreConfig(settings: StoreSettings): Record<string, unknown> 
   if ('bogoType' in payload && !['free', 'half_price'].includes(String(payload.bogoType))) {
     payload.bogoType = 'free';
   }
+  if ('announcementMotion' in payload && !['marquee', 'static'].includes(String(payload.announcementMotion))) {
+    payload.announcementMotion = 'marquee';
+  }
   if (typeof payload.bankAccountNumber === 'string') {
     payload.bankAccountNumber = truncateUtf8(payload.bankAccountNumber.trim(), 64);
   }
@@ -374,6 +387,7 @@ function serializeStoreConfig(settings: StoreSettings): Record<string, unknown> 
     'useNewOmaniRialSymbol', 'showFooterBrandCol', 'showFooterQuickLinks',
     'showFooterPoliciesCol', 'showFooterContactCol', 'showFooterPaymentBar',
     'showFooterLegalBadge', 'showFooterSocial',
+    'showFooterShippingLink', 'showFooterReturnPrivacyLink',
     'gccShippingEnabled', 'internationalShippingEnabled',
     'storewideDiscountActive', 'enableBogo', 'enableLoyalty',
     'enableBankTransfer', 'enableBank2', 'enableThawani', 'enableOmanNet',
@@ -477,6 +491,7 @@ function serializeStoreConfig(settings: StoreSettings): Record<string, unknown> 
         couponCode: truncateUtf8(w.couponCode ?? '', 40),
         floatingButtonText: truncateUtf8(w.floatingButtonText || 'عرض المحقق', 120),
         deliveryMode: w.deliveryMode === 'direct' ? 'direct' : 'whatsapp',
+        whatsappMessage: truncateUtf8(w.whatsappMessage ?? '', 800),
       };
     } else {
       delete payload.welcomeOffer;
@@ -517,7 +532,7 @@ function serializeProduct(product: CaseProduct): Record<string, unknown> {
     price: Math.max(0, Number(product.price) || 0),
     difficulty: truncateUtf8(product.difficulty || 'متوسط', 80) || 'متوسط',
     playtime: truncateUtf8(product.playtime || '90 دقيقة', 160) || '90 دقيقة',
-    playersCount: truncateUtf8(product.playersCount || '1 - 4 محققين', 160) || '1 - 4 محققين',
+    playersCount: truncateUtf8(product.playersCount || '1 - 4 لاعبين', 160) || '1 - 4 لاعبين',
     ageRating: truncateUtf8(product.ageRating || '+16', 32) || '+16',
     rating: Math.min(5, Math.max(0, Number(product.rating) || 5)),
     reviewsCount: Math.max(0, Math.round(Number(product.reviewsCount) || 0)),
@@ -569,8 +584,17 @@ function serializeProduct(product: CaseProduct): Record<string, unknown> {
   if (typeof product.maxPurchaseQty === 'number' && !Number.isNaN(product.maxPurchaseQty)) {
     payload.maxPurchaseQty = Math.max(0, Math.round(product.maxPurchaseQty));
   }
-  if (product.productBadge && ['none', 'new', 'featured', 'hot', 'limited', 'bestseller'].includes(product.productBadge)) {
+  if (
+    product.productBadge &&
+    ['none', 'sale', 'featured', 'bestseller', 'limited', 'exclusive', 'hot', 'new', 'custom'].includes(product.productBadge)
+  ) {
     payload.productBadge = product.productBadge;
+  }
+  if (typeof product.customBadgeLabel === 'string' && product.customBadgeLabel.trim()) {
+    payload.customBadgeLabel = truncateUtf8(product.customBadgeLabel.trim(), 60);
+  }
+  if (typeof product.isHidden === 'boolean') {
+    payload.isHidden = product.isHidden;
   }
   if (typeof product.digitalDeliveryUrl === 'string' && product.digitalDeliveryUrl.trim()) {
     payload.digitalDeliveryUrl = truncateUtf8(product.digitalDeliveryUrl.trim(), 1000);

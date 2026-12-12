@@ -25,9 +25,10 @@ import {
   Barcode,
   Download
 } from 'lucide-react';
-import { getEffectiveProductPrice, getProductBadgeMeta } from '../utils/productHelpers';
+import { getEffectiveProductPrice, getProductBadgeMeta, formatPlayersLabel } from '../utils/productHelpers';
 import { PriceDisplay } from './OmaniRialSymbol';
 import { StarRatingEmojiInput, getEmojiForRating } from './StarRatingEmojiInput';
+import { RichTextViewer } from './RichTextViewer';
 
 interface ProductModalProps {
   product: CaseProduct;
@@ -66,6 +67,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const maxQty = product.maxPurchaseQty && product.maxPurchaseQty > 0 ? product.maxPurchaseQty : undefined;
   const priceInfo = getEffectiveProductPrice(product);
   const badgeMeta = getProductBadgeMeta(product);
+  const isOutOfStock = product.stock <= 0;
   const relatedProducts = (product.relatedProductIds || [])
     .map((rid) => allProducts.find((p) => p.id === rid))
     .filter((p): p is CaseProduct => Boolean(p && p.id !== product.id));
@@ -169,9 +171,16 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 <img
                   src={selectedImage}
                   alt={product.title}
-                  className="w-full h-full object-cover"
+                  className={`w-full h-full object-cover ${isOutOfStock ? 'opacity-40 grayscale' : ''}`}
                 />
-                <div className="absolute top-3 right-3 bg-stone-900/80 px-2.5 py-1 rounded text-xs font-bold text-white border border-stone-700">
+                {isOutOfStock && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/15 pointer-events-none z-10">
+                    <span className="px-5 py-2 rounded-lg border-2 border-red-600 bg-red-600/95 text-white text-base sm:text-lg font-black tracking-wide shadow-xl -rotate-12 select-none">
+                      نفذت الكمية
+                    </span>
+                  </div>
+                )}
+                <div className="absolute top-3 right-3 bg-stone-900/80 px-2.5 py-1 rounded text-xs font-bold text-white border border-stone-700 z-10">
                   مستوى: {product.difficulty}
                 </div>
 
@@ -257,9 +266,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 <div className="border-x border-stone-200">
                   <div className="text-[11px] text-stone-500 flex items-center justify-center gap-1">
                     <Users className="w-3 h-3 text-red-800" />
-                    <span>المحققون</span>
+                    <span>اللاعبين</span>
                   </div>
-                  <div className="text-xs font-bold text-stone-900 mt-1">{product.playersCount}</div>
+                  <div className="text-xs font-bold text-stone-900 mt-1">{formatPlayersLabel(product.playersCount)}</div>
                 </div>
                 <div>
                   <div className="text-[11px] text-stone-500 flex items-center justify-center gap-1">
@@ -282,14 +291,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                     symbolClassName="w-6 h-6 text-red-900"
                   />
                   {priceInfo.originalPrice && priceInfo.originalPrice > priceInfo.currentPrice && (
-                    <span className="mr-2 line-through text-stone-400">
+                    <span className="mr-2 line-through decoration-stone-400/80 text-stone-400/75 font-normal">
                       <PriceDisplay
                         amount={priceInfo.originalPrice}
                         compact={true}
                         currencySymbol={settings?.currencySymbol || 'ر.ع'}
                         useNewSymbol={settings?.useNewOmaniRialSymbol !== false}
-                        amountClassName="text-sm text-stone-400"
-                        symbolClassName="w-3.5 h-3.5 text-stone-400"
+                        amountClassName="text-sm text-stone-400/75 font-normal"
+                        symbolClassName="w-3.5 h-3.5 text-stone-400/75"
                       />
                     </span>
                   )}
@@ -299,9 +308,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                     </span>
                   )}
                 </div>
-                {product.discountEnabled && (product.discountStartDate || product.discountEndDate) && (
+                {priceInfo.hasActiveDiscount && (product.discountStartDate || product.discountEndDate) && (
                   <p className="text-[11px] text-emerald-700 font-bold">
-                    فترة العرض المجدول: {product.discountStartDate || 'الآن'} إلى {product.discountEndDate || 'حتى نفاد الكمية'}
+                    فترة العرض: {product.discountStartDate || 'الآن'} إلى {product.discountEndDate || 'حتى نفاد الكمية'}
                   </p>
                 )}
                 {product.type === 'digital' && (product.digitalFileName || product.downloadFileSize) && (
@@ -323,69 +332,78 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   </p>
                 )}
                 <div className="flex items-center gap-3">
-                  <div className="flex items-center border border-stone-300 bg-white rounded-xl overflow-hidden shadow-xs">
+                  <div className={`flex items-center border border-stone-300 bg-white rounded-xl overflow-hidden shadow-xs ${isOutOfStock ? 'opacity-50' : ''}`}>
                     <button
+                      type="button"
+                      disabled={isOutOfStock}
                       onClick={() => setQuantity(Math.max(minQty, quantity - 1))}
-                      className="px-3.5 py-2 hover:bg-stone-100 text-stone-800 font-bold transition-colors"
+                      className="px-3.5 py-2 hover:bg-stone-100 text-stone-800 font-bold transition-colors disabled:cursor-not-allowed"
                     >
                       -
                     </button>
                     <span className="px-4 py-2 font-bold text-stone-900 tabular-nums text-sm">
-                      {quantity}
+                      {isOutOfStock ? 0 : quantity}
                     </span>
                     <button
+                      type="button"
+                      disabled={isOutOfStock}
                       onClick={() => setQuantity(maxQty ? Math.min(maxQty, quantity + 1) : quantity + 1)}
-                      className="px-3.5 py-2 hover:bg-stone-100 text-stone-800 font-bold transition-colors"
+                      className="px-3.5 py-2 hover:bg-stone-100 text-stone-800 font-bold transition-colors disabled:cursor-not-allowed"
                     >
                       +
                     </button>
                   </div>
 
                   <button
+                    type="button"
+                    disabled={isOutOfStock}
                     onClick={() => onAddToCart(product, quantity)}
-                    className="flex-1 py-3 px-4 rounded-xl bg-white hover:bg-stone-50 text-red-800 font-bold text-sm border-2 border-red-800 transition-all flex items-center justify-center gap-2 shadow-xs"
+                    className={`flex-1 py-3 px-4 rounded-xl font-bold text-sm border-2 transition-all flex items-center justify-center gap-2 shadow-xs ${
+                      isOutOfStock
+                        ? 'bg-stone-200 border-stone-300 text-stone-500 cursor-not-allowed'
+                        : 'bg-white hover:bg-stone-50 text-red-800 border-red-800 cursor-pointer'
+                    }`}
                   >
-                    <ShoppingBag className="w-4 h-4 text-red-800" />
-                    <span>إضافة إلى السلة</span>
+                    <ShoppingBag className={`w-4 h-4 ${isOutOfStock ? 'text-stone-400' : 'text-red-800'}`} />
+                    <span>{isOutOfStock ? 'نفذت الكمية حالياً' : 'إضافة إلى السلة'}</span>
                   </button>
                 </div>
 
-                <button
-                  onClick={() => onBuyNow(product, quantity)}
-                  className="w-full py-3.5 px-4 rounded-xl bg-red-800 hover:bg-red-900 text-white font-black text-sm shadow-md transition-all flex items-center justify-center gap-2"
-                >
-                  <span>شراء فوري الآن (إتمام سريع)</span>
-                </button>
+                {!isOutOfStock && (
+                  <button
+                    type="button"
+                    onClick={() => onBuyNow(product, quantity)}
+                    className="w-full py-3.5 px-4 rounded-xl bg-red-800 hover:bg-red-900 text-white font-black text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <span>شراء فوري الآن (إتمام سريع)</span>
+                  </button>
+                )}
               </div>
 
             </div>
 
           </div>
 
-          {/* Crime Details & Synopsis */}
+          {/* Short & Detailed Descriptions */}
+          {product.summary && (
+            <div className="border-t border-stone-200 pt-6 space-y-2">
+              <h3 className="text-base font-bold text-stone-900 flex items-center gap-2">
+                <FileCheck2 className="w-4 h-4 text-red-800" />
+                <span>وصف مختصر</span>
+              </h3>
+              <p className="text-sm text-stone-700 leading-relaxed bg-[#faf8f6] p-4 rounded-2xl border border-stone-200">
+                {product.summary}
+              </p>
+            </div>
+          )}
+
           <div className="border-t border-stone-200 pt-6 space-y-4">
             <h3 className="text-lg font-bold text-stone-900 flex items-center gap-2">
               <FileCheck2 className="w-5 h-5 text-red-800" />
-              <span>تفاصيل الجريمة وموجز التحقيق</span>
+              <span>وصف تفصيلي</span>
             </h3>
-            <p className="text-sm text-stone-700 leading-relaxed bg-[#faf8f6] p-4 rounded-2xl border border-stone-200">
-              {product.crimeDescription}
-            </p>
-          </div>
-
-          {/* Package Contents Breakdown */}
-          <div className="border-t border-stone-200 pt-6 space-y-4">
-            <h3 className="text-lg font-bold text-stone-900 flex items-center gap-2">
-              <Package className="w-5 h-5 text-red-800" />
-              <span>محتويات ملف القضية الكاملة ({product.contents.length} أدلة ومستندات)</span>
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {product.contents.map((item, index) => (
-                <div key={index} className="flex items-start gap-2.5 p-3 rounded-xl bg-white border border-stone-200 text-xs text-stone-800 shadow-xs">
-                  <Check className="w-4 h-4 text-red-800 shrink-0 mt-0.5" />
-                  <span className="leading-relaxed font-medium">{item}</span>
-                </div>
-              ))}
+            <div className="bg-[#faf8f6] p-4 rounded-2xl border border-stone-200">
+              <RichTextViewer text={product.crimeDescription || ''} />
             </div>
           </div>
 
@@ -393,7 +411,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
           <div className="border-t border-stone-200 pt-6 space-y-4">
             <h3 className="text-lg font-bold text-stone-900 flex items-center gap-2">
               <Layers className="w-5 h-5 text-red-800" />
-              <span>كيف تبدأ التحقيق الجنائي؟</span>
+              <span>كيف تبدأ التحقيق؟</span>
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-center">
               {(product.howToPlaySteps && product.howToPlaySteps.length > 0
@@ -417,7 +435,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
               <div>
                 <h3 className="text-lg font-bold text-stone-900 flex items-center gap-2">
                   <Star className="w-5 h-5 text-amber-500 fill-amber-400" />
-                  <span>تقييمات وانطباعات المحققين ({caseReviews.length})</span>
+                  <span>آراء العملاء ({caseReviews.length})</span>
                 </h3>
                 <p className="text-xs text-stone-500 mt-0.5">
                   تقييمات حقيقية وتجارب وصفية للعملاء حول «{product.title}»

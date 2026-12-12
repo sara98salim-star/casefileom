@@ -879,7 +879,8 @@ export const INITIAL_SETTINGS: StoreSettings = {
   themeColor: '#800000',
   announcementText: 'خصومات اليوم الوطني — عروض حصرية لفترة محدودة',
   showAnnouncement: true,
-  announcementScrolling: false,
+  announcementScrolling: true,
+  announcementMotion: 'marquee',
   subBannerEnabled: true,
   subBannerText: 'صناديق تحقيق جنائي واقعية تصلك لباب بيتك في عُمان والخليج',
   subBannerBgColor: '#0B1220',
@@ -1018,6 +1019,15 @@ export const INITIAL_SETTINGS: StoreSettings = {
   showFooterContactCol: true,
   showFooterPaymentBar: true,
   footerCustomNote: '',
+  footerHelpTitle: 'المساعدة',
+  showFooterShippingLink: true,
+  footerShippingTitle: 'الشحن والتوصيل',
+  footerShippingText: 'نشحن في سلطنة عُمان عبر جيناكم وأسياد إكسبريس (1-3 أيام عمل)، وشحن سريع لدول الخليج.',
+  showFooterReturnPrivacyLink: true,
+  footerReturnPrivacyTitle: 'المرتجعات والخصوصية',
+  footerReturnPrivacyText: 'سياسة الاسترجاع والخصوصية: نظراً لطبيعة ألعاب الغموض، لا يمكن استرجاع الملفات بعد فتح الختم أو تحميل النسخة الرقمية، وبياناتك محفوظة بسرية تامة.',
+  orderSuccessTitle: 'شكراً لطلبك من "ملف قضية"!',
+  orderSuccessMessage: 'تم تأكيد طلبك بنجاح\nيجري الآن تجهيز ملف القضية الخاص بك، وستصلك تفاصيل التسليم خلال دقائق.\nهل أنت مستعد لكشف الحقيقة؟ 🔍',
 
   // Categories
   categories: [
@@ -1161,6 +1171,7 @@ export const INITIAL_SETTINGS: StoreSettings = {
     disclaimerText: '*بتعبئة هذا النموذج ستقوم بالتسجيل لتلقي رسائلنا على الواتس ويمكنك الالغاء في اي وقت',
     couponCode: 'CASE2FREE',
     floatingButtonText: 'عرض المحقق',
-    deliveryMode: 'whatsapp'
+    deliveryMode: 'whatsapp',
+    whatsappMessage: 'مرحباً، أريد كوبون المحقق 🔍\nرقمي: {phone}'
   }
 };

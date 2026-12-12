@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   CaseProduct, 
   Order, 
@@ -20,7 +20,8 @@ import {
   CategoryItem,
   ShippingCountryZone
 } from '../types/store';
-import { DEFAULT_SHIPPING_ZONES, STORE_TEMPLATES, FONT_OPTIONS } from '../data/initialData';
+import { DEFAULT_SHIPPING_ZONES, FONT_OPTIONS } from '../data/initialData';
+import { PWAInstallButton } from './PWAInstallButton';
 import { 
   LayoutDashboard, 
   Package, 
@@ -95,8 +96,10 @@ import {
   ArrowDown,
   LayoutTemplate,
   Building2,
-  MapPin
+  MapPin,
+  Send
 } from 'lucide-react';
+import { auth } from '../firebase';
 import { readAndCompressImage, readMultipleImages } from '../utils/imageUpload';
 import {
   buildCustomerWhatsappUrl,
@@ -111,12 +114,14 @@ import {
   getEffectiveProductPrice,
   getProductBadgeMeta,
   getShortStoreUrl,
+  isProductDiscountExpired,
   normalizeBankAccountDigits,
   playOrderChime
 } from '../utils/productHelpers';
 import { OmaniRialSymbol, PriceDisplay } from './OmaniRialSymbol';
 import { StoreDevicePreview } from './StoreDevicePreview';
 import { DEFAULT_WELCOME_OFFER } from './WelcomeOfferModal';
+import { RichTextEditor } from './RichTextEditor';
 import { formatReadableFirestoreError, sanitizeCouponCode } from '../services/firestoreStore';
 
 export type AdminTabType = 
@@ -236,6 +241,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [newMinPurchaseQty, setNewMinPurchaseQty] = useState<number>(1);
   const [newMaxPurchaseQty, setNewMaxPurchaseQty] = useState<number>(0);
   const [newProductBadge, setNewProductBadge] = useState<ProductBadgeType>('new');
+  const [newCustomBadgeLabel, setNewCustomBadgeLabel] = useState('');
+  const [newIsHidden, setNewIsHidden] = useState(false);
   const [newRelatedProductIds, setNewRelatedProductIds] = useState<string[]>([]);
   const [newCategoryIds, setNewCategoryIds] = useState<string[]>([]);
   const [newDigitalDeliveryUrl, setNewDigitalDeliveryUrl] = useState('');
@@ -243,7 +250,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [newDownloadFileSize, setNewDownloadFileSize] = useState('42 MB PDF + Audio');
   const [newDifficulty, setNewDifficulty] = useState<DifficultyLevel>('متوسط');
   const [newPlaytime, setNewPlaytime] = useState('90 - 120 دقيقة');
-  const [newPlayers, setNewPlayers] = useState('1 - 4 محققين');
+  const [newPlayers, setNewPlayers] = useState('1 - 4 لاعبين');
   const [newSummary, setNewSummary] = useState('');
   const [newCrimeDesc, setNewCrimeDesc] = useState('');
   const [newSolution, setNewSolution] = useState('');
@@ -376,6 +383,115 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [copiedCname, setCopiedCname] = useState(false);
   const [simulatedAlert, setSimulatedAlert] = useState<string | null>(null);
   const [testWhatsappNumber, setTestWhatsappNumber] = useState(settings.whatsapp || '96891234567');
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | 'unsupported'>(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return Notification.permission;
+  });
+  const [telegramStatus, setTelegramStatus] = useState<{ loading: boolean; configured: boolean; chatCount: number }>({
+    loading: false,
+    configured: false,
+    chatCount: 0,
+  });
+  const [telegramTesting, setTelegramTesting] = useState(false);
+  const [telegramFeedback, setTelegramFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!isVerifiedAdmin) return;
+    let cancelled = false;
+    const checkStatus = async () => {
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        if (!token) return;
+        setTelegramStatus((prev) => ({ ...prev, loading: true }));
+        const res = await fetch('/api/telegram/status', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = (await res.json().catch(() => null)) as { configured?: boolean; chatCount?: number } | null;
+        if (!cancelled && res.ok && data) {
+          setTelegramStatus({
+            loading: false,
+            configured: Boolean(data.configured),
+            chatCount: Number(data.chatCount) || 0,
+          });
+        } else if (!cancelled) {
+          setTelegramStatus({ loading: false, configured: false, chatCount: 0 });
+        }
+      } catch {
+        if (!cancelled) setTelegramStatus({ loading: false, configured: false, chatCount: 0 });
+      }
+    };
+    void checkStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, [isVerifiedAdmin, activeTab, settingsSubTab]);
+
+  const handleSendTestTelegram = async () => {
+    setTelegramTesting(true);
+    setTelegramFeedback(null);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) {
+        setTelegramFeedback({ type: 'error', text: 'يرجى تسجيل الدخول بحساب التاجر أولاً.' });
+        return;
+      }
+      const res = await fetch('/api/telegram/notify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ type: 'test' }),
+      });
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+      if (res.ok && data?.ok) {
+        setTelegramFeedback({ type: 'success', text: data.message || 'تم إرسال رسالة التجربة إلى تلغرام بنجاح!' });
+        setTelegramStatus((prev) => ({ ...prev, configured: true }));
+      } else {
+        setTelegramFeedback({
+          type: 'error',
+          text: data?.message || 'تأكدي من إضافة TELEGRAM_BOT_TOKEN و TELEGRAM_CHAT_ID في Netlify.',
+        });
+      }
+    } catch {
+      setTelegramFeedback({ type: 'error', text: 'تعذر الاتصال بخدمة تلغرام حالياً.' });
+    } finally {
+      setTelegramTesting(false);
+    }
+  };
+
+  const handleEnableBrowserNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setSimulatedAlert('متصفحك الحالي لا يدعم إشعارات النظام المباشرة.');
+      setTimeout(() => setSimulatedAlert(null), 3500);
+      return;
+    }
+    try {
+      const result = await Notification.requestPermission();
+      setNotificationPermission(result);
+      if (result === 'granted') {
+        playOrderChime();
+        setSimulatedAlert('تم تفعيل إشعارات الطلبات الفورية بنجاح على هذا الجهاز!');
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.ready
+            .then((reg) =>
+              reg.showNotification('ملف قضية | لوحة التحكم', {
+                body: 'تم تفعيل تنبيهات الطلبات الجديدة على جهازك بنجاح.',
+                icon: '/pwa-192x192.png',
+                badge: '/pwa-192x192.png',
+              })
+            )
+            .catch(() => {});
+        }
+      } else {
+        setSimulatedAlert('تم رفض إذن الإشعارات من المتصفح، يمكنك السماح به من إعدادات الموقع.');
+      }
+      setTimeout(() => setSimulatedAlert(null), 4000);
+    } catch {
+      setSimulatedAlert('تعذر طلب إذن الإشعارات حالياً.');
+      setTimeout(() => setSimulatedAlert(null), 3500);
+    }
+  };
 
   const handleGenerateShortStoreUrl = async (targetUrl?: string) => {
     setIsShorteningUrl(true);
@@ -583,7 +699,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     payments: 'الدفع والعملة',
     shipping: 'الشحن والتوصيل',
     expenses: 'المصروفات والأرباح',
-    templates: 'سوق القوالب والتصميم',
+    templates: 'التصميم والمظهر',
     store_settings: 'إعدادات المتجر',
     faqs: 'الأسئلة الشائعة',
     settings: 'الإعدادات والصيانة'
@@ -617,6 +733,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       minPurchaseQty: Math.max(1, Math.round(Number(newMinPurchaseQty) || 1)),
       maxPurchaseQty: Math.max(0, Math.round(Number(newMaxPurchaseQty) || 0)),
       productBadge: newProductBadge,
+      customBadgeLabel: newProductBadge === 'custom' && newCustomBadgeLabel.trim() ? newCustomBadgeLabel.trim() : undefined,
+      isHidden: newIsHidden,
       relatedProductIds: newRelatedProductIds,
       categoryIds: newCategoryIds,
       digitalDeliveryUrl: newType === 'digital' && newDigitalDeliveryUrl.trim() ? newDigitalDeliveryUrl.trim() : undefined,
@@ -635,7 +753,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       galleryImages: galleryList,
       summary: newSummary.trim(),
       crimeDescription: newCrimeDesc.trim() || newSummary.trim(),
-      contents: newContents.filter((c) => c.trim().length > 0),
+      contents: [],
       howToPlaySteps: newHowToPlaySteps.filter((st) => st.title.trim().length > 0),
       evidenceList: [
         {
@@ -682,6 +800,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setNewMinPurchaseQty(1);
     setNewMaxPurchaseQty(0);
     setNewProductBadge('new');
+    setNewCustomBadgeLabel('');
+    setNewIsHidden(false);
     setNewRelatedProductIds([]);
     setNewCategoryIds([]);
     setNewDigitalDeliveryUrl('');
@@ -881,6 +1001,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <span>العودة إلى واجهة المتجر</span>
               <ArrowRight className="w-4 h-4" />
             </button>
+
+            <PWAInstallButton variant="secondary" fullWidth showFallbackGuide />
           </div>
         </div>
       </div>
@@ -1096,10 +1218,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
           </div>
 
-          {/* Group 3: القوالب والمحتوى */}
+          {/* Group 3: المظهر والمحتوى */}
           <div className="space-y-1">
             <div className="px-2.5 py-1 text-[11px] font-bold text-[#556070]">
-              القوالب والمحتوى
+              المظهر والمحتوى
             </div>
 
             <button
@@ -1112,7 +1234,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               }`}
             >
               <LayoutTemplate className="w-4 h-4 shrink-0" />
-              <span>سوق القوالب والتصميم</span>
+              <span>التصميم والمظهر</span>
             </button>
 
             <button
@@ -1214,7 +1336,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <PWAInstallButton variant="secondary" />
             {onSyncAllToCloud && isVerifiedAdmin && (
               <button
                 type="button"
@@ -1434,7 +1557,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 { tab: 'products' as AdminTabType, title: 'المنتجات والقضايا', desc: `${products.length} منتج نشط`, icon: Package },
                 { tab: 'payments' as AdminTabType, title: 'بوابات الدفع', desc: 'Apple Pay · البطاقة · التحويل', icon: Wallet },
                 { tab: 'shipping' as AdminTabType, title: 'الشحن والتوصيل', desc: 'الولايات والتكلفة', icon: Truck },
-                { tab: 'templates' as AdminTabType, title: 'القوالب والتصميم', desc: 'القالب والألوان والخطوط', icon: Palette },
+                { tab: 'templates' as AdminTabType, title: 'التصميم والمظهر', desc: 'الألوان والخطوط والبنر والتذييل', icon: Palette },
                 { tab: 'coupons' as AdminTabType, title: 'أكواد الخصم', desc: `${coupons.length} كوبون فعال`, icon: Tag }
               ].map((shortcut) => {
                 const IconComp = shortcut.icon;
@@ -1930,6 +2053,55 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
 
+            {/* Homepage Product Sections Visibility */}
+            <div className="p-4 rounded-2xl bg-white border border-stone-200 shadow-xs space-y-2.5">
+              <div className="text-xs font-black text-stone-900 flex items-center gap-1.5">
+                <Eye className="w-4 h-4 text-red-800" />
+                <span>ظهور أقسام المنتجات في الصفحة الرئيسية</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <label className="flex items-center justify-between p-3 rounded-xl bg-amber-50/70 border border-amber-200 cursor-pointer hover:bg-amber-100/60">
+                  <div>
+                    <span className="font-bold text-stone-900 block">قسم الأكثر مبيعاً (تحت البنر مباشرة)</span>
+                    <span className="text-[11px] text-stone-600">عرض القضايا الأكثر طلباً ومبيعاً أسفل البنر</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settingsForm.sections?.showBestSellers !== false}
+                    onChange={(e) => {
+                      const updated: StoreSettings = {
+                        ...settingsForm,
+                        sections: { ...settingsForm.sections, showBestSellers: e.target.checked }
+                      };
+                      setSettingsForm(updated);
+                      void persistSettings(updated, 'تم تحديث ظهور قسم الأكثر مبيعاً في المتجر!');
+                    }}
+                    className="w-4 h-4 accent-red-800 shrink-0"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between p-3 rounded-xl bg-stone-50 border border-stone-200 cursor-pointer hover:bg-stone-100">
+                  <div>
+                    <span className="font-bold text-stone-900 block">كتالوج وشبكة القضايا الجنائية</span>
+                    <span className="text-[11px] text-stone-500">عرض جميع الصناديق والملفات والأسعار في الرئيسية</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settingsForm.sections?.showCatalog !== false}
+                    onChange={(e) => {
+                      const updated: StoreSettings = {
+                        ...settingsForm,
+                        sections: { ...settingsForm.sections, showCatalog: e.target.checked }
+                      };
+                      setSettingsForm(updated);
+                      void persistSettings(updated, 'تم تحديث ظهور كتالوج القضايا في المتجر!');
+                    }}
+                    className="w-4 h-4 accent-red-800 shrink-0"
+                  />
+                </label>
+              </div>
+            </div>
+
             {/* Products Table */}
             <div className="p-6 rounded-2xl bg-white border border-stone-200 space-y-4 shadow-xs">
               {products.length === 0 ? (
@@ -1962,16 +2134,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-stone-100 text-stone-800">
-                      {products.map((p) => (
-                        <tr key={p.id} className="hover:bg-stone-50">
+                      {products.map((p) => {
+                        const rowBadge = getProductBadgeMeta(p);
+                        const isOut = p.stock <= 0;
+                        const isHidden = Boolean(p.isHidden);
+                        return (
+                        <tr key={p.id} className={`hover:bg-stone-50 ${isHidden ? 'opacity-65 bg-stone-50/70' : ''}`}>
                           <td className="py-3 flex items-center gap-3">
-                            <img
-                              src={p.imageUrl}
-                              alt={p.title}
-                              className="w-12 h-12 rounded-xl object-cover bg-stone-100 shrink-0 border border-stone-200"
-                            />
+                            <div className="relative w-12 h-12 rounded-xl overflow-hidden bg-stone-100 shrink-0 border border-stone-200">
+                              <img
+                                src={p.imageUrl}
+                                alt={p.title}
+                                className={`w-full h-full object-cover ${isOut || isHidden ? 'opacity-45 grayscale' : ''}`}
+                              />
+                              {isOut && (
+                                <span className="absolute inset-0 flex items-center justify-center bg-red-600/80 text-white text-[8px] font-black text-center leading-tight">
+                                  نفذت الكمية
+                                </span>
+                              )}
+                            </div>
                             <div>
-                              <div className="font-bold text-stone-900 text-xs">{p.title}</div>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold text-stone-900 text-xs">{p.title}</span>
+                                {isHidden && (
+                                  <span className="px-1.5 py-0.5 rounded bg-stone-200 text-stone-700 text-[9px] font-bold">
+                                    مخفي من الموقع
+                                  </span>
+                                )}
+                                {rowBadge && (
+                                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${rowBadge.className}`}>
+                                    {rowBadge.label}
+                                  </span>
+                                )}
+                              </div>
                               <div className="text-[11px] text-stone-500 truncate max-w-xs">{p.subtitle}</div>
                               <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                                 {(p.galleryImages?.length || 0) > 1 && (
@@ -2005,7 +2200,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </td>
                           <td className="py-3 font-bold text-stone-700">{p.difficulty}</td>
                           <td className="py-3 font-black text-red-800 tabular-nums">{p.price.toFixed(p.price % 1 === 0 ? 0 : 3)} ر.ع</td>
-                          <td className="py-3 font-mono font-bold tabular-nums text-stone-800">{p.stock}</td>
+                          <td className="py-3 font-mono font-bold tabular-nums">
+                            {isOut ? (
+                              <span className="text-red-700 font-black text-[10px]">نفذت (0)</span>
+                            ) : (
+                              <span className="text-stone-800">{p.stock}</span>
+                            )}
+                          </td>
                           <td className="py-3 text-amber-500 font-bold">★ {p.rating}</td>
                           <td className="py-3 text-center">
                             {confirmDeleteProductId === p.id ? (
@@ -2032,6 +2233,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </div>
                             ) : (
                               <div className="flex items-center justify-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!onUpdateProduct) return;
+                                    void runCloudAction(async () => {
+                                      await onUpdateProduct({
+                                        ...p,
+                                        isHidden: !p.isHidden
+                                      });
+                                    }, p.isHidden ? `تم إظهار "${p.title}" في الموقع.` : `تم إخفاء "${p.title}" من الموقع.`);
+                                  }}
+                                  className={`px-2 py-1 rounded-lg border text-[10px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                                    isHidden
+                                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                                      : 'bg-stone-50 border-stone-200 text-stone-600 hover:bg-stone-100'
+                                  }`}
+                                  title={isHidden ? 'إظهار المنتج في الموقع' : 'إخفاء المنتج من الموقع'}
+                                >
+                                  {isHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                                  <span>{isHidden ? 'إظهار' : 'إخفاء'}</span>
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -2070,7 +2292,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             )}
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -2674,6 +2897,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                <PWAInstallButton variant="dark" showFallbackGuide />
+                {notificationPermission !== 'unsupported' && (
+                  <button
+                    type="button"
+                    onClick={handleEnableBrowserNotifications}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      notificationPermission === 'granted'
+                        ? 'bg-emerald-600/20 text-emerald-200 border border-emerald-400/40'
+                        : 'bg-amber-400 hover:bg-amber-300 text-stone-950'
+                    }`}
+                  >
+                    <Bell className="w-3.5 h-3.5" />
+                    <span>{notificationPermission === 'granted' ? 'إشعارات الجوال مفعّلة ✓' : 'تفعيل إشعارات الجوال 🔔'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowInvoiceCustomizer((v) => !v)}
@@ -2688,9 +2926,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     setActiveTab('settings');
                     setSettingsSubTab('whatsapp_invoices');
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold border border-white/20 transition-colors cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-100 text-xs font-bold border border-sky-400/40 transition-colors cursor-pointer flex items-center gap-1.5"
                 >
-                  إعدادات التنبيهات والواتساب
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{telegramStatus.configured ? 'تلغرام متصل ✓' : 'ربط إشعارات تلغرام'}</span>
                 </button>
               </div>
             </div>
@@ -3384,6 +3623,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
             {customerSubTab === 'reviews' && (
               <div className="space-y-6">
+                {/* Reviews Section Visibility Toggle */}
+                <label className="flex items-center justify-between p-4 rounded-2xl bg-white border border-stone-200 shadow-xs cursor-pointer hover:bg-stone-50 text-xs">
+                  <div className="flex items-center gap-2.5">
+                    <Eye className="w-4 h-4 text-red-800 shrink-0" />
+                    <div>
+                      <span className="font-black text-stone-900 block">إظهار قسم «آراء العملاء» في الصفحة الرئيسية</span>
+                      <span className="text-[11px] text-stone-500">تفعيل أو إخفاء قسم آراء وتقييمات المشترين أمام الزوار</span>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settingsForm.sections?.showReviews !== false}
+                    onChange={(e) => {
+                      const updated: StoreSettings = {
+                        ...settingsForm,
+                        sections: { ...settingsForm.sections, showReviews: e.target.checked }
+                      };
+                      setSettingsForm(updated);
+                      void persistSettings(updated, 'تم تحديث ظهور قسم التقييمات في المتجر!');
+                    }}
+                    className="w-4 h-4 accent-red-800 shrink-0"
+                  />
+                </label>
+
                 {/* Reviews KPIs */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="p-5 rounded-2xl bg-white border border-stone-200 shadow-xs space-y-1">
@@ -4715,9 +4978,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div className="flex items-center gap-2 mt-2">
                     <button
                       type="button"
-                      onClick={() => setSettingsForm({ ...settingsForm, announcementScrolling: false })}
+                      onClick={() => setSettingsForm({ ...settingsForm, announcementScrolling: false, announcementMotion: 'static' })}
                       className={`flex-1 py-1.5 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                        !settingsForm.announcementScrolling
+                        settingsForm.announcementMotion === 'static'
                           ? 'bg-red-800 text-white border-red-800'
                           : 'bg-stone-50 text-stone-800 border-stone-200'
                       }`}
@@ -4726,9 +4989,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setSettingsForm({ ...settingsForm, announcementScrolling: true })}
+                      onClick={() => setSettingsForm({ ...settingsForm, announcementScrolling: true, announcementMotion: 'marquee' })}
                       className={`flex-1 py-1.5 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                        settingsForm.announcementScrolling
+                        settingsForm.announcementMotion !== 'static'
                           ? 'bg-red-800 text-white border-red-800'
                           : 'bg-stone-50 text-stone-800 border-stone-200'
                       }`}
@@ -4968,14 +5231,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         )}
 
-        {/* TAB: TEMPLATES MARKETPLACE & STORE DESIGN */}
+        {/* TAB: DESIGN & APPEARANCE */}
         {activeTab === 'templates' && (
           <div className="space-y-6 max-w-5xl">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <h2 className="text-2xl font-black text-stone-900">سوق القوالب والتصميم</h2>
+                <h2 className="text-2xl font-black text-stone-900">التصميم والمظهر</h2>
                 <p className="text-xs text-stone-600 mt-1">
-                  اختاري قالب متجر جاهز أو عدّلي على التصميم الحالي، مع التحكم في الخطوط والألوان والبنر واللافتات وأقسام المتجر والتذييل من مكان واحد
+                  تعديل الخطوط والألوان، الشريط الإعلاني، البنر العلوي، بطاقة العرض الترحيبية، والتذييل وشريط المميزات
                 </p>
               </div>
 
@@ -4983,7 +5246,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 type="button"
                 disabled={isSavingSettings}
                 onClick={() => {
-                  void persistSettings(settingsForm, 'تم حفظ كافة إعدادات القالب والتصميم بنجاح!').then((ok) => {
+                  void persistSettings(settingsForm, 'تم حفظ كافة إعدادات التصميم والمظهر بنجاح!').then((ok) => {
                     if (ok) setPreviewRefreshTick((t) => t + 1);
                   });
                 }}
@@ -4997,212 +5260,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {settingsSavedNotice && (
               <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
                 <Check className="w-4 h-4 text-emerald-600" />
-                <span>تم حفظ إعدادات القالب والتصميم وتحديث المتجر بنجاح!</span>
+                <span>تم حفظ إعدادات التصميم وتحديث المتجر بنجاح!</span>
               </div>
             )}
 
             <StoreDevicePreview refreshVersion={previewRefreshTick} />
-
-            {/* 1. STORE TEMPLATES MARKETPLACE */}
-            <div className="p-6 rounded-2xl bg-white border border-stone-200 space-y-5 shadow-xs">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-100 pb-3">
-                <div>
-                  <h3 className="font-black text-base text-stone-900 flex items-center gap-2">
-                    <LayoutTemplate className="w-5 h-5 text-red-800" />
-                    <span>سوق قوالب المتاجر الجاهزة (تغيير شكل وتصميم المتجر فوراً)</span>
-                  </h3>
-                  <p className="text-xs text-stone-500 mt-0.5">
-                    كل قالب يغيّر شكل الترويسة والبنر وتوزيع البطاقات بالكامل — ويمكنك تعديل الألوان والبنر والخطوط بحرية بعد اختيار القالب
-                  </p>
-                </div>
-                <span className="px-3 py-1 rounded-lg bg-stone-100 text-stone-800 text-[11px] font-bold shrink-0 self-start sm:self-auto">
-                  {STORE_TEMPLATES.length} تصاميم معمارية
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {STORE_TEMPLATES.map((tpl) => {
-                  const isActive = (settingsForm.activeThemeId || 'kushk_classic') === tpl.id;
-                  return (
-                    <div
-                      key={tpl.id}
-                      className={`rounded-2xl border-2 p-4 flex flex-col justify-between gap-4 transition-all ${
-                        isActive
-                          ? 'border-red-800 bg-red-50/30 shadow-sm ring-1 ring-red-800/20'
-                          : 'border-stone-200 bg-stone-50/40 hover:border-stone-300 hover:bg-white'
-                      }`}
-                    >
-                      <div className="space-y-3">
-                        {/* Structural Layout Wireframe Preview per Template */}
-                        <div
-                          className="rounded-xl overflow-hidden border p-3 space-y-2.5"
-                          style={{ backgroundColor: tpl.bgColor, borderColor: tpl.borderColor }}
-                        >
-                          <div className="flex items-center justify-between">
-                            <span
-                              className="text-[10px] font-bold px-2 py-0.5 rounded"
-                              style={{ backgroundColor: tpl.surfaceColor, color: tpl.fgColor }}
-                            >
-                              {tpl.badge}
-                            </span>
-                            <div className="flex items-center gap-1">
-                              <span className="w-3 h-3 rounded-full border border-black/15" style={{ backgroundColor: tpl.bgColor }} title="الخلفية" />
-                              <span className="w-3 h-3 rounded-full border border-black/15" style={{ backgroundColor: tpl.primaryColor }} title="اللون الأساسي" />
-                              <span className="w-3 h-3 rounded-full border border-black/15" style={{ backgroundColor: tpl.footerBgColor }} title="التذييل" />
-                            </div>
-                          </div>
-
-                          {/* Distinct Mini Layout Wireframe */}
-                          {tpl.id === 'noir_luxury' ? (
-                            <div className="space-y-1.5">
-                              <div className="grid grid-cols-12 gap-1.5 h-10">
-                                <div className="col-span-5 p-1.5 flex flex-col justify-between border" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.surfaceColor }}>
-                                  <div className="h-1.5 w-3/4" style={{ backgroundColor: tpl.fgColor }} />
-                                  <div className="h-2.5 w-8" style={{ backgroundColor: tpl.primaryColor }} />
-                                </div>
-                                <div className="col-span-7 border" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.primaryColor + '33' }} />
-                              </div>
-                              <div className="grid grid-cols-2 gap-1.5">
-                                <div className="h-7 border" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.surfaceColor }} />
-                                <div className="h-7 border" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.surfaceColor }} />
-                              </div>
-                            </div>
-                          ) : tpl.id === 'editorial_calm' ? (
-                            <div className="space-y-1.5">
-                              <div className="flex justify-center py-0.5 border-b" style={{ borderColor: tpl.borderColor }}>
-                                <div className="h-1.5 w-16 rounded-xs" style={{ backgroundColor: tpl.fgColor }} />
-                              </div>
-                              <div className="grid grid-cols-12 gap-1.5 p-1 border" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.surfaceColor }}>
-                                <div className="col-span-7 h-7" style={{ backgroundColor: tpl.primaryColor + '30' }} />
-                                <div className="col-span-5 space-y-1 py-1">
-                                  <div className="h-1.5 w-full" style={{ backgroundColor: tpl.fgColor }} />
-                                  <div className="h-1 w-2/3" style={{ backgroundColor: tpl.mutedColor }} />
-                                </div>
-                              </div>
-                              <div className="grid grid-cols-2 gap-1.5">
-                                <div className="flex gap-1 p-1 border" style={{ borderColor: tpl.borderColor }}>
-                                  <div className="w-4 h-4 shrink-0" style={{ backgroundColor: tpl.primaryColor + '40' }} />
-                                  <div className="flex-1 h-2 self-center" style={{ backgroundColor: tpl.fgColor }} />
-                                </div>
-                                <div className="flex gap-1 p-1 border" style={{ borderColor: tpl.borderColor }}>
-                                  <div className="w-4 h-4 shrink-0" style={{ backgroundColor: tpl.primaryColor + '40' }} />
-                                  <div className="flex-1 h-2 self-center" style={{ backgroundColor: tpl.fgColor }} />
-                                </div>
-                              </div>
-                            </div>
-                          ) : tpl.id === 'oman_heritage' ? (
-                            <div className="space-y-1.5">
-                              <div className="rounded-xl border-2 p-1" style={{ borderColor: tpl.primaryColor + '55', backgroundColor: tpl.surfaceColor }}>
-                                <div className="h-7 rounded-lg" style={{ backgroundColor: tpl.primaryColor + '25' }} />
-                                <div className="h-2 mt-1 w-1/2 mx-auto rounded-full" style={{ backgroundColor: tpl.primaryColor }} />
-                              </div>
-                              <div className="grid grid-cols-3 gap-1.5">
-                                <div className="h-8 rounded-xl border" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.surfaceColor }} />
-                                <div className="h-8 rounded-xl border" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.surfaceColor }} />
-                                <div className="h-8 rounded-xl border" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.surfaceColor }} />
-                              </div>
-                            </div>
-                          ) : tpl.id === 'modern_bright' ? (
-                            <div className="space-y-1.5">
-                              <div className="grid grid-cols-12 gap-1.5 h-10">
-                                <div className="col-span-8 rounded-lg" style={{ backgroundColor: tpl.primaryColor + '25' }} />
-                                <div className="col-span-4 rounded-lg border p-1 flex flex-col justify-between" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.surfaceColor }}>
-                                  <div className="h-3 rounded" style={{ backgroundColor: tpl.primaryColor + '40' }} />
-                                  <div className="h-2 rounded" style={{ backgroundColor: tpl.primaryColor }} />
-                                </div>
-                              </div>
-                              <div className="grid grid-cols-4 gap-1">
-                                <div className="h-7 rounded-md border" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.surfaceColor }} />
-                                <div className="h-7 rounded-md border" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.surfaceColor }} />
-                                <div className="h-7 rounded-md border" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.surfaceColor }} />
-                                <div className="h-7 rounded-md border" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.surfaceColor }} />
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="space-y-1.5">
-                              <div className="h-9 rounded-lg" style={{ backgroundColor: tpl.primaryColor + '25' }} />
-                              <div className="grid grid-cols-3 gap-1.5">
-                                <div className="h-8 rounded-lg border" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.surfaceColor }} />
-                                <div className="h-8 rounded-lg border" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.surfaceColor }} />
-                                <div className="h-8 rounded-lg border" style={{ borderColor: tpl.borderColor, backgroundColor: tpl.surfaceColor }} />
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        <div>
-                          <div className="flex items-center justify-between gap-2">
-                            <h4 className="font-black text-xs text-stone-900">{tpl.name}</h4>
-                            {isActive && (
-                              <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-black shrink-0">
-                                مُفعّل حالياً ✓
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-stone-600 mt-1 leading-relaxed">{tpl.description}</p>
-                          {tpl.layoutSummary && (
-                            <div className="mt-1.5 text-[10px] text-red-800 font-bold bg-red-50/70 border border-red-100 rounded-lg px-2 py-1">
-                              الشكل: {tpl.layoutSummary}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <button
-                          type="button"
-                          disabled={isSavingSettings}
-                          onClick={() => {
-                            const updated: StoreSettings = {
-                              ...settingsForm,
-                              activeThemeId: tpl.id,
-                              primaryColor: tpl.primaryColor,
-                              primaryDark: tpl.primaryDark,
-                              headerBgColor: tpl.bgColor,
-                              footerBgColor: tpl.footerBgColor,
-                              subBannerBgColor: tpl.subBannerBgColor,
-                              subBannerTextColor: tpl.subBannerTextColor,
-                              headingFont: tpl.headingFont,
-                              bodyFont: tpl.bodyFont,
-                            };
-                            void persistSettings(updated, `تم تطبيق قالب «${tpl.name}» وألوانه وخطوطه بنجاح!`).then((ok) => {
-                              if (ok) setPreviewRefreshTick((t) => t + 1);
-                            });
-                          }}
-                          className={`w-full py-2.5 px-3 rounded-xl font-black text-xs transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                            isActive
-                              ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
-                              : 'bg-stone-900 hover:bg-red-800 text-white'
-                          }`}
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>{isActive ? 'القالب النشط حالياً' : 'اختيار وتطبيق القالب بالكامل'}</span>
-                        </button>
-
-                        {!isActive && (
-                          <button
-                            type="button"
-                            disabled={isSavingSettings}
-                            onClick={() => {
-                              const updated: StoreSettings = {
-                                ...settingsForm,
-                                activeThemeId: tpl.id,
-                              };
-                              void persistSettings(updated, `تم تغيير شكل المتجر إلى «${tpl.name}» مع الحفاظ على ألوانك وخطوطك الحالية!`).then((ok) => {
-                                if (ok) setPreviewRefreshTick((t) => t + 1);
-                              });
-                            }}
-                            className="w-full py-2 px-3 rounded-xl bg-white hover:bg-stone-100 border border-stone-300 text-stone-800 font-bold text-[11px] transition-all cursor-pointer"
-                          >
-                            تغيير الشكل فقط (مع ألواني الحالية)
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
 
             {/* 2. TYPOGRAPHY & COLORS */}
             <div className="p-6 rounded-2xl bg-white border border-stone-200 space-y-6 shadow-xs">
@@ -5395,9 +5457,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => setSettingsForm({ ...settingsForm, announcementScrolling: false })}
+                      onClick={() => setSettingsForm({ ...settingsForm, announcementScrolling: false, announcementMotion: 'static' })}
                       className={`py-2.5 px-3 rounded-xl border font-bold cursor-pointer transition-all ${
-                        !settingsForm.announcementScrolling
+                        settingsForm.announcementMotion === 'static'
                           ? 'bg-red-800 text-white border-red-800 shadow-xs'
                           : 'bg-stone-50 text-stone-800 border-stone-200 hover:bg-stone-100'
                       }`}
@@ -5406,9 +5468,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setSettingsForm({ ...settingsForm, announcementScrolling: true })}
+                      onClick={() => setSettingsForm({ ...settingsForm, announcementScrolling: true, announcementMotion: 'marquee' })}
                       className={`py-2.5 px-3 rounded-xl border font-bold cursor-pointer transition-all ${
-                        settingsForm.announcementScrolling
+                        settingsForm.announcementMotion !== 'static'
                           ? 'bg-red-800 text-white border-red-800 shadow-xs'
                           : 'bg-stone-50 text-stone-800 border-stone-200 hover:bg-stone-100'
                       }`}
@@ -5558,20 +5620,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
 
-            {/* 0. Section Visibility Checkboxes (Show/Hide any homepage section) */}
+            {/* Top Banner Control (Visibility + Image + Size) */}
             <div className="p-6 rounded-2xl bg-white border border-stone-200 space-y-4 shadow-xs">
-              <h3 className="font-black text-base text-stone-900 flex items-center gap-2 border-b border-stone-100 pb-3">
-                <Layers className="w-5 h-5 text-red-800" />
-                <span>التحكم في ظهور أقسام الصفحة الرئيسية (تفعيل / إخفاء)</span>
-              </h3>
-              <p className="text-xs text-stone-500">
-                يمكنك بنقرة زر واحدة إخفاء أو إعادة إظهار أي قسم من أقسام موقعك أمام الزوار والمشترين:
-              </p>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-3">
+                <div>
+                  <h3 className="font-black text-base text-stone-900 flex items-center gap-2">
+                    <Layers className="w-5 h-5 text-red-800" />
+                    <span>البنر العلوي للمتجر (Top Banner)</span>
+                  </h3>
+                  <p className="text-xs text-stone-500 mt-0.5">
+                    إظهار أو إخفاء البنر في أعلى المتجر، تغيير الصورة، وتحديد الحجم
+                  </p>
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer bg-stone-50 px-3.5 py-2 rounded-xl border border-stone-200 text-xs font-bold text-stone-900 shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={settingsForm.sections?.showBanner !== false}
+                    onChange={(e) => {
+                      const updated: StoreSettings = {
+                        ...settingsForm,
+                        sections: { ...settingsForm.sections, showBanner: e.target.checked }
+                      };
+                      setSettingsForm(updated);
+                      void persistSettings(updated, 'تم تحديث ظهور البنر العلوي في المتجر!').then((ok) => {
+                        if (ok) setPreviewRefreshTick((t) => t + 1);
+                      });
+                    }}
+                    className="w-4 h-4 accent-red-800"
+                  />
+                  <span>{settingsForm.sections?.showBanner !== false ? 'ظاهر في المتجر' : 'مخفي'}</span>
+                </label>
+              </div>
 
-              <div className="mb-4 p-4 rounded-2xl bg-[#faf8f6] border border-stone-200 space-y-3">
+              <div className="p-4 rounded-2xl bg-[#faf8f6] border border-stone-200 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
-                    <h4 className="font-black text-xs text-stone-900">صورة البنر العلوي للمتجر (المعروض في أعلى الصفحة)</h4>
+                    <h4 className="font-black text-xs text-stone-900">صورة البنر العلوي للمتجر</h4>
                     <p className="text-[11px] text-stone-500">ارفعي صورة بنر عريضة لتظهر مباشرة في قمة المتجر</p>
                   </div>
                   <label className="px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-black text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-auto">
@@ -5628,138 +5712,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     ))}
                   </div>
                 </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <label className="flex items-center justify-between p-3.5 rounded-xl bg-stone-50 border border-stone-200 cursor-pointer hover:bg-stone-100">
-                  <div className="space-y-0.5">
-                    <span className="font-bold text-stone-900 block">0. البنر العلوي للمتجر (Top Banner)</span>
-                    <span className="text-[11px] text-stone-500">صورة البنر العريضة في أعلى المتجر</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={settingsForm.sections?.showBanner !== false}
-                    onChange={(e) => setSettingsForm({
-                      ...settingsForm,
-                      sections: { ...settingsForm.sections, showBanner: e.target.checked }
-                    })}
-                    className="w-4 h-4 accent-red-800"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 cursor-pointer hover:bg-amber-100/70">
-                  <div className="space-y-0.5">
-                    <span className="font-bold text-stone-900 block">0.5 قسم الأكثر مبيعاً (تحت البنر مباشرة)</span>
-                    <span className="text-[11px] text-stone-600">يظهر القضايا الأكثر طلباً ومبيعاً أسفل البنر مباشرة</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={settingsForm.sections?.showBestSellers !== false}
-                    onChange={(e) => setSettingsForm({
-                      ...settingsForm,
-                      sections: { ...settingsForm.sections, showBestSellers: e.target.checked }
-                    })}
-                    className="w-4 h-4 accent-red-800"
-                  />
-                </label>
-
-
-                <label className="flex items-center justify-between p-3.5 rounded-xl bg-stone-50 border border-stone-200 cursor-pointer hover:bg-stone-100">
-                  <div className="space-y-0.5">
-                    <span className="font-bold text-stone-900 block">2. شريط مميزات المتجر الأربعة (Trust Badges)</span>
-                    <span className="text-[11px] text-stone-500">سجل مرخص، توصيل سريع، تسليم فوري، دفع آمن</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={settingsForm.sections?.showTrustBadges !== false}
-                    onChange={(e) => setSettingsForm({
-                      ...settingsForm,
-                      sections: { ...settingsForm.sections, showTrustBadges: e.target.checked }
-                    })}
-                    className="w-4 h-4 accent-red-800"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between p-3.5 rounded-xl bg-stone-50 border border-stone-200 cursor-pointer hover:bg-stone-100">
-                  <div className="space-y-0.5">
-                    <span className="font-bold text-stone-900 block">3. كتالوج وشبكة القضايا الجنائية (Catalog)</span>
-                    <span className="text-[11px] text-stone-500">عرض الصناديق والملفات والأسعار وزر الشراء</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={settingsForm.sections?.showCatalog !== false}
-                    onChange={(e) => setSettingsForm({
-                      ...settingsForm,
-                      sections: { ...settingsForm.sections, showCatalog: e.target.checked }
-                    })}
-                    className="w-4 h-4 accent-red-800"
-                  />
-                </label>
-
-
-                <label className="flex items-center justify-between p-3.5 rounded-xl bg-stone-50 border border-stone-200 cursor-pointer hover:bg-stone-100">
-                  <div className="space-y-0.5">
-                    <span className="font-bold text-stone-900 block">5. آراء وتقييمات المشترين (Reviews)</span>
-                    <span className="text-[11px] text-stone-500">ماذا يقول المحققون وتجاربهم في عُمان</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={settingsForm.sections?.showReviews !== false}
-                    onChange={(e) => setSettingsForm({
-                      ...settingsForm,
-                      sections: { ...settingsForm.sections, showReviews: e.target.checked }
-                    })}
-                    className="w-4 h-4 accent-red-800"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between p-3.5 rounded-xl bg-stone-50 border border-stone-200 cursor-pointer hover:bg-stone-100">
-                  <div className="space-y-0.5">
-                    <span className="font-bold text-stone-900 block">6. الأسئلة الشائعة (FAQ Accordion)</span>
-                    <span className="text-[11px] text-stone-500">إجابات استفسارات طريقة اللعب والتوصيل</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={settingsForm.sections?.showFaq !== false}
-                    onChange={(e) => setSettingsForm({
-                      ...settingsForm,
-                      sections: { ...settingsForm.sections, showFaq: e.target.checked }
-                    })}
-                    className="w-4 h-4 accent-red-800"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between p-3.5 rounded-xl bg-stone-50 border border-stone-200 cursor-pointer hover:bg-stone-100">
-                  <div className="space-y-0.5">
-                    <span className="font-bold text-stone-900 block">7. خدمة العملاء وتواصل معنا (Contact Us)</span>
-                    <span className="text-[11px] text-stone-500">أرقام الدعم، الواتساب، وأوقات العمل</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={settingsForm.sections?.showContact !== false}
-                    onChange={(e) => setSettingsForm({
-                      ...settingsForm,
-                      sections: { ...settingsForm.sections, showContact: e.target.checked }
-                    })}
-                    className="w-4 h-4 accent-red-800"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between p-3.5 rounded-xl bg-stone-50 border border-stone-200 cursor-pointer hover:bg-stone-100">
-                  <div className="space-y-0.5">
-                    <span className="font-bold text-stone-900 block">8. شريط ورابط تطبيق الإنستقرام (Instagram Bio)</span>
-                    <span className="text-[11px] text-stone-500">زر الطلب المباشر لمتابعي الإنستقرام</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={settingsForm.sections?.showBio !== false}
-                    onChange={(e) => setSettingsForm({
-                      ...settingsForm,
-                      sections: { ...settingsForm.sections, showBio: e.target.checked }
-                    })}
-                    className="w-4 h-4 accent-red-800"
-                  />
-                </label>
               </div>
             </div>
 
@@ -5938,6 +5890,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
 
                       <div>
+                        <label className="block font-bold text-stone-700 mb-1">
+                          رسالة الواتساب الجاهزة (لإعداد الرد التلقائي بالكوبون)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={wOffer.whatsappMessage ?? 'مرحباً، أريد كوبون المحقق 🔍\nرقمي: {phone}'}
+                          onChange={(e) => updateW({ whatsappMessage: e.target.value })}
+                          placeholder="مثال: أريد كوبون المحقق 🔍"
+                          className="w-full bg-white border border-stone-300 rounded-xl p-2.5 text-stone-900 font-bold"
+                        />
+                        <p className="text-[10px] text-stone-500 mt-1">
+                          هذه الرسالة تفتح جاهزة في واتساب العميل ليرسلها لكِ؛ برمجي الواتساب على هذه الجملة للرد تلقائياً بالكوبون. (اختياري: أضيفي {'{phone}'} لرقم العميل أو {'{name}'} لاسمه).
+                        </p>
+                      </div>
+
+                      <div>
                         <label className="block font-bold text-stone-700 mb-1">نص الاشتراك والموافقة أسفل الزر</label>
                         <textarea
                           rows={2}
@@ -5968,12 +5936,195 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             })()}
 
 
-            {/* 1. The 4 Trust Badges in the Middle */}
+            {/* Footer Size, Visibility & Content Control */}
             <div className="p-6 rounded-2xl bg-white border border-stone-200 space-y-4 shadow-xs">
               <h3 className="font-black text-base text-stone-900 flex items-center gap-2 border-b border-stone-100 pb-3">
-                <ShieldCheck className="w-5 h-5 text-red-800" />
-                <span>تعديل نصوص شريط المميزات الأربعة (سجل مرخص، توصيل، تسليم فوري، دفع آمن)</span>
+                <Layers className="w-5 h-5 text-red-800" />
+                <span>التحكم بمساحة ومحتوى التذييل (Footer) وشريط المميزات</span>
               </h3>
+
+              <div>
+                <label className="block text-xs font-bold text-stone-700 mb-2">ارتفاع ومساحة التذييل أسفل الموقع:</label>
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  {[
+                    { id: 'compact', label: 'مضغوط وصغير' },
+                    { id: 'normal', label: 'قياسي متوازن' },
+                    { id: 'spacious', label: 'مساحة كبيرة واسعة' }
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setSettingsForm({ ...settingsForm, footerPadding: opt.id as any })}
+                      className={`py-2.5 px-3 rounded-xl border font-bold cursor-pointer transition-all ${
+                        (settingsForm.footerPadding || 'normal') === opt.id
+                          ? 'bg-red-800 text-white border-red-800 shadow-xs'
+                          : 'bg-stone-50 text-stone-800 border-stone-200 hover:bg-stone-100'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-stone-700">تحديد الأعمدة والعناصر الظاهرة في التذييل وفوقه:</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                  {[
+                    { key: 'showFooterBrandCol', label: 'عمود الشعار ونبذة المتجر' },
+                    { key: 'showFooterLegalBadge', label: 'شعار السجل التجاري وريادة' },
+                    { key: 'showFooterQuickLinks', label: 'عمود روابط المتجر' },
+                    { key: 'showFooterPoliciesCol', label: 'عمود خدمة العملاء والسياسات' },
+                    { key: 'showFooterContactCol', label: 'عمود تواصل معنا والواتساب' },
+                    { key: 'showFooterPaymentBar', label: 'شريط أيقونات طرق الدفع' }
+                  ].map((item) => (
+                    <label key={item.key} className="flex items-center justify-between p-2.5 rounded-xl bg-stone-50 border border-stone-200 cursor-pointer">
+                      <span className="font-bold text-stone-800">{item.label}</span>
+                      <input
+                        type="checkbox"
+                        checked={(settingsForm as any)[item.key] !== false}
+                        onChange={(e) => setSettingsForm({ ...settingsForm, [item.key]: e.target.checked } as StoreSettings)}
+                        className="w-4 h-4 accent-red-800"
+                      />
+                    </label>
+                  ))}
+                  <label className="flex items-center justify-between p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 cursor-pointer">
+                    <span className="font-bold text-stone-900">شريط المميزات الأربعة (فوق التذييل)</span>
+                    <input
+                      type="checkbox"
+                      checked={settingsForm.sections?.showTrustBadges !== false}
+                      onChange={(e) => setSettingsForm({
+                        ...settingsForm,
+                        sections: { ...settingsForm.sections, showTrustBadges: e.target.checked }
+                      })}
+                      className="w-4 h-4 accent-red-800"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="sm:col-span-2">
+                  <label className="block font-bold text-stone-700 mb-1">نبذة المتجر في التذييل</label>
+                  <textarea
+                    rows={2}
+                    value={settingsForm.footerAboutText || ''}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, footerAboutText: e.target.value })}
+                    className="w-full bg-white border border-stone-300 rounded-xl p-2.5 text-stone-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-stone-700 mb-1">رسالة أو تنبيه مخصص في التذييل (اختياري)</label>
+                  <input
+                    type="text"
+                    value={settingsForm.footerCustomNote || ''}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, footerCustomNote: e.target.value })}
+                    placeholder="مثال: توصيل سريع لجميع دول الخليج وعُمان"
+                    className="w-full bg-white border border-stone-300 rounded-xl px-3 py-2 text-stone-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-stone-700 mb-1">نص حقوق النشر أسفل التذييل</label>
+                  <input
+                    type="text"
+                    value={settingsForm.footerCopyrightText || ''}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, footerCopyrightText: e.target.value })}
+                    className="w-full bg-white border border-stone-300 rounded-xl px-3 py-2 text-stone-900"
+                  />
+                </div>
+              </div>
+
+              {/* Help & Policies Controls (Shipping, Returns & Privacy) */}
+              <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 space-y-3 text-xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-200 pb-2">
+                  <span className="font-black text-stone-900">التحكم في عمود «المساعدة» (الشحن والتوصيل / المرتجعات والخصوصية):</span>
+                  <div className="w-full sm:w-44">
+                    <input
+                      type="text"
+                      value={settingsForm.footerHelpTitle ?? 'المساعدة'}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, footerHelpTitle: e.target.value })}
+                      placeholder="عنوان العمود (المساعدة)"
+                      className="w-full bg-white border border-stone-300 rounded-lg px-2.5 py-1.5 font-bold text-stone-900"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="p-3 rounded-xl bg-white border border-stone-200 space-y-2">
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <span className="font-bold text-stone-900">إظهار بند الشحن والتوصيل</span>
+                      <input
+                        type="checkbox"
+                        checked={settingsForm.showFooterShippingLink !== false}
+                        onChange={(e) => setSettingsForm({ ...settingsForm, showFooterShippingLink: e.target.checked })}
+                        className="w-4 h-4 accent-red-800"
+                      />
+                    </label>
+                    <input
+                      type="text"
+                      value={settingsForm.footerShippingTitle ?? 'الشحن والتوصيل'}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, footerShippingTitle: e.target.value })}
+                      placeholder="عنوان البند (مثال: الشحن والتوصيل)"
+                      className="w-full bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1.5 font-bold text-stone-900"
+                    />
+                    <textarea
+                      rows={3}
+                      value={settingsForm.footerShippingText ?? ''}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, footerShippingText: e.target.value })}
+                      placeholder="النص الذي يظهر عند الضغط على الشحن والتوصيل..."
+                      className="w-full bg-stone-50 border border-stone-300 rounded-lg p-2 text-stone-800 leading-relaxed"
+                    />
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-white border border-stone-200 space-y-2">
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <span className="font-bold text-stone-900">إظهار بند المرتجعات والخصوصية</span>
+                      <input
+                        type="checkbox"
+                        checked={settingsForm.showFooterReturnPrivacyLink !== false}
+                        onChange={(e) => setSettingsForm({ ...settingsForm, showFooterReturnPrivacyLink: e.target.checked })}
+                        className="w-4 h-4 accent-red-800"
+                      />
+                    </label>
+                    <input
+                      type="text"
+                      value={settingsForm.footerReturnPrivacyTitle ?? 'المرتجعات والخصوصية'}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, footerReturnPrivacyTitle: e.target.value })}
+                      placeholder="عنوان البند (مثال: المرتجعات والخصوصية)"
+                      className="w-full bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1.5 font-bold text-stone-900"
+                    />
+                    <textarea
+                      rows={3}
+                      value={settingsForm.footerReturnPrivacyText ?? ''}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, footerReturnPrivacyText: e.target.value })}
+                      placeholder="النص الذي يظهر عند الضغط على المرتجعات والخصوصية..."
+                      className="w-full bg-stone-50 border border-stone-300 rounded-lg p-2 text-stone-800 leading-relaxed"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Trust Badges (4 Features + Custom) — Attached directly with Footer */}
+            <div className="p-6 rounded-2xl bg-white border border-stone-200 space-y-4 shadow-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-100 pb-3">
+                <h3 className="font-black text-base text-stone-900 flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-red-800" />
+                  <span>نصوص شريط المميزات الأربعة (المرتبط بالتذييل)</span>
+                </h3>
+                <label className="flex items-center gap-2 cursor-pointer bg-stone-50 px-3 py-1.5 rounded-xl border border-stone-200 text-xs font-bold text-stone-900 shrink-0 self-start sm:self-auto">
+                  <input
+                    type="checkbox"
+                    checked={settingsForm.sections?.showTrustBadges !== false}
+                    onChange={(e) => setSettingsForm({
+                      ...settingsForm,
+                      sections: { ...settingsForm.sections, showTrustBadges: e.target.checked }
+                    })}
+                    className="w-4 h-4 accent-red-800"
+                  />
+                  <span>{settingsForm.sections?.showTrustBadges !== false ? 'ظاهر بالمتجر' : 'مخفي'}</span>
+                </label>
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {/* Badge 1 */}
@@ -6208,125 +6359,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
 
-
-            <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2.5">
-                <Compass className="w-5 h-5 text-red-800 shrink-0" />
-                <div>
-                  <span className="font-black text-stone-900 block">التصنيفات وربط المنتجات</span>
-                  <span className="text-[11px] text-stone-500">تدار تصنيفات المتجر من تبويب «المنتجات والمخزون» بدون تكرار</span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('products');
-                  setProductSubTab('categories');
-                }}
-                className="px-4 py-2 rounded-xl bg-white hover:bg-stone-100 text-stone-900 border border-stone-300 font-bold cursor-pointer self-start sm:self-auto"
-              >
-                إدارة التصنيفات في المنتجات 🏷️
-              </button>
-            </div>
-
-
-            {/* 4. Footer Size, Visibility & Content Control */}
-            <div className="p-6 rounded-2xl bg-white border border-stone-200 space-y-4 shadow-xs">
-              <h3 className="font-black text-base text-stone-900 flex items-center gap-2 border-b border-stone-100 pb-3">
-                <Layers className="w-5 h-5 text-red-800" />
-                <span>التحكم بمساحة ومحتوى التذييل (Footer)</span>
-              </h3>
-
-              <div>
-                <label className="block text-xs font-bold text-stone-700 mb-2">ارتفاع ومساحة التذييل أسفل الموقع:</label>
-                <div className="grid grid-cols-3 gap-2 text-xs">
-                  {[
-                    { id: 'compact', label: 'مضغوط وصغير' },
-                    { id: 'normal', label: 'قياسي متوازن' },
-                    { id: 'spacious', label: 'مساحة كبيرة واسعة' }
-                  ].map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setSettingsForm({ ...settingsForm, footerPadding: opt.id as any })}
-                      className={`py-2.5 px-3 rounded-xl border font-bold cursor-pointer transition-all ${
-                        (settingsForm.footerPadding || 'normal') === opt.id
-                          ? 'bg-red-800 text-white border-red-800 shadow-xs'
-                          : 'bg-stone-50 text-stone-800 border-stone-200 hover:bg-stone-100'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <label className="block text-xs font-bold text-stone-700">تحديد الأعمدة والعناصر الظاهرة في التذييل:</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
-                  {[
-                    { key: 'showFooterBrandCol', label: 'عمود الشعار ونبذة المتجر' },
-                    { key: 'showFooterLegalBadge', label: 'شعار السجل التجاري وريادة' },
-                    { key: 'showFooterQuickLinks', label: 'عمود روابط المتجر' },
-                    { key: 'showFooterPoliciesCol', label: 'عمود خدمة العملاء والسياسات' },
-                    { key: 'showFooterContactCol', label: 'عمود تواصل معنا والواتساب' },
-                    { key: 'showFooterPaymentBar', label: 'شريط أيقونات طرق الدفع' }
-                  ].map((item) => (
-                    <label key={item.key} className="flex items-center justify-between p-2.5 rounded-xl bg-stone-50 border border-stone-200 cursor-pointer">
-                      <span className="font-bold text-stone-800">{item.label}</span>
-                      <input
-                        type="checkbox"
-                        checked={(settingsForm as any)[item.key] !== false}
-                        onChange={(e) => setSettingsForm({ ...settingsForm, [item.key]: e.target.checked } as StoreSettings)}
-                        className="w-4 h-4 accent-red-800"
-                      />
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="sm:col-span-2">
-                  <label className="block font-bold text-stone-700 mb-1">نبذة المتجر في التذييل</label>
-                  <textarea
-                    rows={2}
-                    value={settingsForm.footerAboutText || ''}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, footerAboutText: e.target.value })}
-                    className="w-full bg-white border border-stone-300 rounded-xl p-2.5 text-stone-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-stone-700 mb-1">رسالة أو تنبيه مخصص في التذييل (اختياري)</label>
-                  <input
-                    type="text"
-                    value={settingsForm.footerCustomNote || ''}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, footerCustomNote: e.target.value })}
-                    placeholder="مثال: توصيل سريع لجميع دول الخليج وعُمان"
-                    className="w-full bg-white border border-stone-300 rounded-xl px-3 py-2 text-stone-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-stone-700 mb-1">نص حقوق النشر أسفل التذييل</label>
-                  <input
-                    type="text"
-                    value={settingsForm.footerCopyrightText || ''}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, footerCopyrightText: e.target.value })}
-                    className="w-full bg-white border border-stone-300 rounded-xl px-3 py-2 text-stone-900"
-                  />
-                </div>
-              </div>
-            </div>
-
             <div className="flex justify-end pt-2">
               <button
                 type="button"
                 onClick={() => {
-                  void persistSettings(settingsForm, 'تم حفظ كافة تعديلات الأقسام والمميزات بنجاح!');
+                  void persistSettings(settingsForm, 'تم حفظ كافة إعدادات التصميم والتذييل والمميزات بنجاح!').then((ok) => {
+                    if (ok) setPreviewRefreshTick((t) => t + 1);
+                  });
                 }}
                 className="px-6 py-2.5 rounded-xl bg-red-800 hover:bg-red-900 text-white font-black text-xs shadow-md transition-all cursor-pointer flex items-center gap-2"
               >
                 <Check className="w-4 h-4" />
-                <span>حفظ كافة تعديلات الأقسام والمميزات</span>
+                <span>حفظ كافة إعدادات التصميم والتذييل</span>
               </button>
             </div>
           </div>
@@ -6363,6 +6407,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <span>إضافة سؤال شائع جديد</span>
               </button>
             </div>
+
+            {/* FAQ Section Visibility Toggle */}
+            <label className="flex items-center justify-between p-4 rounded-2xl bg-white border border-stone-200 shadow-xs cursor-pointer hover:bg-stone-50 text-xs">
+              <div className="flex items-center gap-2.5">
+                <Eye className="w-4 h-4 text-red-800 shrink-0" />
+                <div>
+                  <span className="font-black text-stone-900 block">إظهار قسم «الأسئلة الشائعة» في الصفحة الرئيسية</span>
+                  <span className="text-[11px] text-stone-500">تفعيل أو إخفاء قسم الأسئلة والأجوبة أمام الزوار والمحققين</span>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settingsForm.sections?.showFaq !== false}
+                onChange={(e) => {
+                  const updated: StoreSettings = {
+                    ...settingsForm,
+                    sections: { ...settingsForm.sections, showFaq: e.target.checked }
+                  };
+                  setSettingsForm(updated);
+                  void persistSettings(updated, 'تم تحديث ظهور قسم الأسئلة الشائعة في المتجر!');
+                }}
+                className="w-4 h-4 accent-red-800 shrink-0"
+              />
+            </label>
 
             <div className="space-y-4">
               {settingsForm.faqs?.map((faq, idx) => (
@@ -6586,6 +6654,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onChange={(e) => setSettingsForm({ ...settingsForm, storeBio: e.target.value, tagline: e.target.value })}
                     className="w-full bg-white border border-stone-300 rounded-xl p-3 text-stone-900 focus:outline-none focus:border-red-800 leading-relaxed"
                   />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="flex items-center justify-between p-3.5 rounded-xl bg-stone-50 border border-stone-200 cursor-pointer hover:bg-stone-100">
+                    <div>
+                      <span className="font-bold text-stone-900 block">إظهار قسم «خدمة العملاء وتواصل معنا» في الصفحة الرئيسية</span>
+                      <span className="text-[11px] text-stone-500">عرض بطاقة الهاتف والواتساب وأوقات العمل في الصفحة الرئيسية</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={settingsForm.sections?.showContact !== false}
+                      onChange={(e) => {
+                        const updated: StoreSettings = {
+                          ...settingsForm,
+                          sections: { ...settingsForm.sections, showContact: e.target.checked }
+                        };
+                        setSettingsForm(updated);
+                        void persistSettings(updated, 'تم تحديث ظهور قسم خدمة العملاء في المتجر!');
+                      }}
+                      className="w-4 h-4 accent-red-800 shrink-0"
+                    />
+                  </label>
                 </div>
               </div>
 
@@ -6831,9 +6921,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 {/* Instagram Bio Link Card Settings */}
                 <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 space-y-3 text-xs">
-                  <div className="flex items-center gap-2">
-                    <Instagram className="w-4 h-4 text-pink-600" />
-                    <span className="font-black text-stone-900">إعدادات بطاقة رابط الإنستقرام في المتجر (Bio Link)</span>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Instagram className="w-4 h-4 text-pink-600" />
+                      <span className="font-black text-stone-900">إعدادات بطاقة رابط الإنستقرام في المتجر (Bio Link)</span>
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer bg-white px-3 py-1.5 rounded-lg border border-stone-200 font-bold text-stone-800 shrink-0 self-start sm:self-auto">
+                      <input
+                        type="checkbox"
+                        checked={settingsForm.sections?.showBio !== false}
+                        onChange={(e) => {
+                          const updated: StoreSettings = {
+                            ...settingsForm,
+                            sections: { ...settingsForm.sections, showBio: e.target.checked }
+                          };
+                          setSettingsForm(updated);
+                          void persistSettings(updated, 'تم تحديث ظهور شريط الإنستقرام في المتجر!');
+                        }}
+                        className="w-4 h-4 accent-red-800"
+                      />
+                      <span>{settingsForm.sections?.showBio !== false ? 'ظاهر بالمتجر' : 'مخفي'}</span>
+                    </label>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
@@ -7261,8 +7369,81 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
 
 
-            {/* 8. WHATSAPP NOTIFICATIONS WITH INVOICE LINK */}
+            {/* 8. WHATSAPP & TELEGRAM ORDER NOTIFICATIONS */}
             {settingsSubTab === 'whatsapp_invoices' && (
+              <div className="space-y-6">
+                <div className="p-6 rounded-2xl bg-white border border-sky-200 space-y-4 shadow-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-3">
+                    <div className="flex items-center gap-2">
+                      <div className="w-9 h-9 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-600 shrink-0">
+                        <Send className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="font-black text-sm text-stone-900">إشعارات تلغرام الفورية عند كل طلب جديد</h3>
+                        <p className="text-[11px] text-stone-500">يوصلك تنبيه فوري على تطبيق تلغرام بتفاصيل الزبون والمنتجات والمبلغ فور إتمام الشراء</p>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-3 py-1 rounded-full text-[11px] font-bold shrink-0 self-start sm:self-center ${
+                        telegramStatus.loading
+                          ? 'bg-stone-100 text-stone-600'
+                          : telegramStatus.configured
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border border-amber-200'
+                      }`}
+                    >
+                      {telegramStatus.loading
+                        ? 'جاري الفحص...'
+                        : telegramStatus.configured
+                        ? `متصل وجاهز ✓ (${telegramStatus.chatCount})`
+                        : 'بانتظار الربط في Netlify'}
+                    </span>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 text-xs text-stone-800 space-y-2 leading-relaxed">
+                    <div className="font-black text-stone-900">خطوات الربط السريع (مرة واحدة فقط):</div>
+                    <p>1. افتحي تطبيق <strong>Telegram</strong> وابحثي عن <span className="font-mono font-bold text-sky-700" dir="ltr">@BotFather</span> ثم أرسلي <span className="font-mono bg-white px-1.5 py-0.5 rounded border border-stone-200" dir="ltr">/newbot</span> واتبعي الخطوات لنسخ رمز البوت (Token).</p>
+                    <p>2. ادخلي إلى بوتك الجديد الذي أنشأتيه واضغطي <strong>Start (ابدأ)</strong> حتى يتمكن من مراسلتك.</p>
+                    <p>3. ابحثي في تلغرام عن <span className="font-mono font-bold text-sky-700" dir="ltr">@userinfobot</span> واضغطي Start وانسخي رقم <strong>Id</strong> الخاص بك.</p>
+                    <p>
+                      4. في لوحة <strong>Netlify</strong> ادخلي إلى مشروعك (<span className="font-mono text-[11px]" dir="ltr">casefileom</span>) ثم من القائمة اليسرى اختاري{' '}
+                      <strong>Project configuration ← Environment variables</strong> (أو <strong>Site configuration</strong>) وأضيفي المتغيرين التاليين ثم أعيدي النشر (Trigger deploy):
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 font-mono text-[11px]" dir="ltr">
+                      <div className="px-3 py-2 rounded-lg bg-white border border-stone-200 text-stone-800">
+                        <strong>TELEGRAM_BOT_TOKEN</strong> = (التوكن من BotFather)
+                      </div>
+                      <div className="px-3 py-2 rounded-lg bg-white border border-stone-200 text-stone-800">
+                        <strong>TELEGRAM_CHAT_ID</strong> = (رقم Id الخاص بك)
+                      </div>
+                    </div>
+                  </div>
+
+                  {telegramFeedback && (
+                    <div
+                      className={`p-3 rounded-xl text-xs font-bold border ${
+                        telegramFeedback.type === 'success'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-red-50 border-red-200 text-red-700'
+                      }`}
+                    >
+                      {telegramFeedback.text}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={telegramTesting}
+                      onClick={handleSendTestTelegram}
+                      className="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white font-bold text-xs flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{telegramTesting ? 'جاري إرسال التجربة...' : 'إرسال رسالة تجريبية إلى تلغرام'}</span>
+                    </button>
+                  </div>
+                </div>
+
               <div className="p-6 rounded-2xl bg-white border border-stone-200 space-y-5 shadow-xs">
                 <h3 className="font-black text-sm text-stone-900 border-b border-stone-100 pb-3 flex items-center gap-2">
                   <MessageCircle className="w-4 h-4 text-emerald-600" />
@@ -7344,6 +7525,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       className="w-full bg-stone-50 border border-stone-300 rounded-xl p-3 leading-relaxed"
                     />
                   </div>
+
+                  {/* Customizable Post-Checkout On-Screen Message */}
+                  <div className="p-4 rounded-xl bg-red-50/60 border border-red-200 space-y-3">
+                    <div className="font-black text-red-900 text-xs">
+                      الرسالة الظاهرة للعميل مباشرة على الشاشة بعد إتمام الطلب:
+                    </div>
+                    <div>
+                      <label className="block font-bold text-stone-800 mb-1">عنوان رسالة التأكيد:</label>
+                      <input
+                        type="text"
+                        value={settingsForm.orderSuccessTitle ?? 'شكراً لطلبك من "ملف قضية"!'}
+                        onChange={(e) => setSettingsForm({ ...settingsForm, orderSuccessTitle: e.target.value })}
+                        className="w-full bg-white border border-stone-300 rounded-xl px-3 py-2 font-bold text-stone-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-stone-800 mb-1">نص الرسالة بعد الطلب:</label>
+                      <textarea
+                        rows={4}
+                        value={
+                          settingsForm.orderSuccessMessage ??
+                          'تم تأكيد طلبك بنجاح\nيجري الآن تجهيز ملف القضية الخاص بك، وستصلك تفاصيل التسليم خلال دقائق.\nهل أنت مستعد لكشف الحقيقة؟ 🔍'
+                        }
+                        onChange={(e) => setSettingsForm({ ...settingsForm, orderSuccessMessage: e.target.value })}
+                        className="w-full bg-white border border-stone-300 rounded-xl p-3 leading-relaxed text-stone-900"
+                      />
+                    </div>
+                  </div>
                 </div>
 
                 <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2 text-xs">
@@ -7407,6 +7616,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     {simulatedAlert}
                   </div>
                 )}
+              </div>
               </div>
             )}
 
@@ -8487,15 +8697,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onChange={(e) => setNewProductBadge(e.target.value as ProductBadgeType)}
                     className="w-full bg-white border border-stone-300 rounded-xl px-2.5 py-2 font-bold text-stone-900"
                   >
-                    <option value="new">جديد ✨</option>
-                    <option value="featured">مميز ⭐</option>
-                    <option value="hot">عرض ساخن 🔥</option>
-                    <option value="bestseller">الأكثر طلباً</option>
-                    <option value="limited">إصدار محدود</option>
                     <option value="none">بدون شارة</option>
+                    <option value="sale">تخفيض</option>
+                    <option value="featured">مميز ⭐</option>
+                    <option value="bestseller">الأكثر مبيعاً</option>
+                    <option value="limited">إصدار محدود</option>
+                    <option value="exclusive">حصري</option>
+                    <option value="hot">عرض ساخن 🔥</option>
+                    <option value="new">جديد ✨</option>
+                    <option value="custom">إضافة تخصيص مخصص...</option>
                   </select>
                 </div>
               </div>
+
+              {newProductBadge === 'custom' && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs">
+                  <label className="block font-bold text-amber-900 mb-1">اكتب اسم الشارة / التخصيص المخصص</label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    placeholder="مثال: الأكثر اختياراً، طبعة رمضان، هدية مجانية..."
+                    value={newCustomBadgeLabel}
+                    onChange={(e) => setNewCustomBadgeLabel(e.target.value)}
+                    className="w-full bg-white border border-amber-300 rounded-xl px-3 py-2 font-bold text-stone-900"
+                  />
+                </div>
+              )}
+
+              <label className="flex items-center justify-between p-3 rounded-xl bg-stone-50 border border-stone-200 text-xs cursor-pointer">
+                <span className="font-bold text-stone-800">إخفاء المنتج مؤقتاً من الموقع</span>
+                <input
+                  type="checkbox"
+                  checked={newIsHidden}
+                  onChange={(e) => setNewIsHidden(e.target.checked)}
+                  className="w-4 h-4 accent-red-800"
+                />
+              </label>
 
               {/* STEP 5: MEDIA GALLERY */}
               <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3">
@@ -8609,11 +8846,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {/* STEP 6: SHORT SUMMARY & FULL DETAILS + DIFFICULTY/TIME/PLAYERS */}
               <div className="space-y-3">
                 <div>
-                  <label className="block text-xs font-bold text-stone-700 mb-1">ملخص قصير *</label>
+                  <label className="block text-xs font-bold text-stone-700 mb-1">وصف مختصر *</label>
                   <textarea
                     rows={2}
                     required
-                    placeholder="موجز يظهر في بطاقة المنتج بالمتجر..."
+                    placeholder="وصف مختصر يظهر للمشتري..."
                     value={newSummary}
                     onChange={(e) => setNewSummary(e.target.value)}
                     className="w-full bg-white border border-stone-300 rounded-xl p-2.5 text-xs text-stone-900"
@@ -8621,72 +8858,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-stone-700 mb-1">تفاصيل الجريمة وموجز التحقيق الكامل (الوصف)</label>
-                  <textarea
-                    rows={3}
-                    placeholder="تفاصيل القصة، الأدلة، ومجريات الجريمة التي تظهر في صفحة المنتج..."
+                  <label className="block text-xs font-bold text-stone-700 mb-1">وصف تفصيلي</label>
+                  <RichTextEditor
                     value={newCrimeDesc}
-                    onChange={(e) => setNewCrimeDesc(e.target.value)}
-                    className="w-full bg-white border border-stone-300 rounded-xl p-2.5 text-xs text-stone-900"
+                    onChange={setNewCrimeDesc}
+                    placeholder="اكتب الوصف التفصيلي مع العناوين والنقاط وتنسيق الخط..."
                   />
-                </div>
-
-                {/* Package Contents Editor (Add Modal) */}
-                <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5">
-                  <label className="block text-xs font-black text-stone-900">
-                    محتويات ملف القضية الكاملة ({newContents.length} عناصر)
-                  </label>
-                  <div className="space-y-1.5">
-                    {newContents.map((cItem, idx) => (
-                      <div key={idx} className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={cItem}
-                          onChange={(e) => {
-                            const updated = [...newContents];
-                            updated[idx] = e.target.value;
-                            setNewContents(updated);
-                          }}
-                          className="flex-1 bg-white border border-stone-300 rounded-xl px-3 py-1.5 text-xs text-stone-900"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setNewContents((prev) => prev.filter((_, i) => i !== idx))}
-                          className="p-1.5 rounded-lg text-red-700 hover:bg-red-50 cursor-pointer"
-                          title="حذف المحتوى"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={newContentItemInput}
-                      onChange={(e) => setNewContentItemInput(e.target.value)}
-                      placeholder="أضف مستنداً أو دليلاً جديداً..."
-                      className="flex-1 bg-white border border-stone-300 rounded-xl px-3 py-1.5 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!newContentItemInput.trim()) return;
-                        setNewContents((prev) => [...prev, newContentItemInput.trim()]);
-                        setNewContentItemInput('');
-                      }}
-                      className="px-3 py-1.5 rounded-xl bg-red-800 hover:bg-red-900 text-white text-xs font-bold cursor-pointer"
-                    >
-                      + إضافة محتوى
-                    </button>
-                  </div>
                 </div>
 
                 {/* How To Play Steps Editor (Add Modal) */}
                 <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-black text-stone-900">
-                      خطوات "كيف أبدأ التحقيق الجنائي؟" ({newHowToPlaySteps.length})
+                      خطوات "كيف أبدأ التحقيق؟" ({newHowToPlaySteps.length})
                     </label>
                     <button
                       type="button"
@@ -8765,7 +8949,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold text-stone-700 mb-1">عدد المحققين</label>
+                    <label className="block font-semibold text-stone-700 mb-1">عدد اللاعبين</label>
                     <input
                       type="text"
                       value={newPlayers}
@@ -8983,6 +9167,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 try {
                   await onUpdateProduct({
                     ...editingProduct,
+                    customBadgeLabel:
+                      editingProduct.productBadge === 'custom' && editingProduct.customBadgeLabel?.trim()
+                        ? editingProduct.customBadgeLabel.trim()
+                        : undefined,
                     isFeatured: editingProduct.productBadge === 'featured',
                     isBestSeller: editingProduct.productBadge === 'bestseller',
                     imageUrl: normalizedGallery[0],
@@ -9201,8 +9389,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         className="w-full bg-white border border-stone-300 rounded-xl px-2.5 py-2 font-mono"
                       />
                     </div>
-                    <div className="sm:col-span-4 text-[11px] font-bold text-red-800">
-                      السعر الفعلي المعروض للعملاء حالياً: {getEffectiveProductPrice(editingProduct).currentPrice.toFixed(3)} ر.ع
+                    <div className="sm:col-span-4 text-[11px] font-bold text-red-800 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        السعر الفعلي المعروض للعملاء حالياً: {getEffectiveProductPrice(editingProduct).currentPrice.toFixed(3)} ر.ع
+                      </span>
+                      {isProductDiscountExpired(editingProduct) && (
+                        <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-900">
+                          <span>انتهت فترة العرض وتم إخفاؤه تلقائياً من المنتج</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingProduct({
+                                ...editingProduct,
+                                discountEnabled: false,
+                                discountStartDate: undefined,
+                                discountEndDate: undefined
+                              })
+                            }
+                            className="underline font-black cursor-pointer"
+                          >
+                            إزالة العرض
+                          </button>
+                        </span>
+                      )}
                     </div>
                   </div>
                 )}
@@ -9248,14 +9457,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className="w-full bg-white border border-stone-300 rounded-xl px-2.5 py-2 font-bold text-stone-900"
                   >
                     <option value="none">بدون شارة</option>
-                    <option value="new">جديد ✨</option>
+                    <option value="sale">تخفيض</option>
                     <option value="featured">مميز ⭐</option>
-                    <option value="hot">عرض ساخن 🔥</option>
-                    <option value="bestseller">الأكثر طلباً</option>
+                    <option value="bestseller">الأكثر مبيعاً</option>
                     <option value="limited">إصدار محدود</option>
+                    <option value="exclusive">حصري</option>
+                    <option value="hot">عرض ساخن 🔥</option>
+                    <option value="new">جديد ✨</option>
+                    <option value="custom">إضافة تخصيص مخصص...</option>
                   </select>
                 </div>
               </div>
+
+              {editingProduct.productBadge === 'custom' && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs">
+                  <label className="block font-bold text-amber-900 mb-1">اكتب اسم الشارة / التخصيص المخصص</label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    placeholder="مثال: الأكثر اختياراً، طبعة رمضان، هدية مجانية..."
+                    value={editingProduct.customBadgeLabel || ''}
+                    onChange={(e) => setEditingProduct({ ...editingProduct, customBadgeLabel: e.target.value })}
+                    className="w-full bg-white border border-amber-300 rounded-xl px-3 py-2 font-bold text-stone-900"
+                  />
+                </div>
+              )}
+
+              <label className="flex items-center justify-between p-3 rounded-xl bg-stone-50 border border-stone-200 text-xs cursor-pointer">
+                <span className="font-bold text-stone-800">إخفاء المنتج مؤقتاً من الموقع</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(editingProduct.isHidden)}
+                  onChange={(e) => setEditingProduct({ ...editingProduct, isHidden: e.target.checked })}
+                  className="w-4 h-4 accent-red-800"
+                />
+              </label>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                 <div>
@@ -9294,7 +9530,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-stone-700 mb-1">ملخص قصير *</label>
+                <label className="block text-xs font-bold text-stone-700 mb-1">وصف مختصر *</label>
                 <textarea
                   rows={2}
                   required
@@ -9305,79 +9541,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-stone-700 mb-1">تفاصيل الجريمة وموجز التحقيق الكامل (الوصف)</label>
-                <textarea
-                  rows={3}
+                <label className="block text-xs font-bold text-stone-700 mb-1">وصف تفصيلي</label>
+                <RichTextEditor
                   value={editingProduct.crimeDescription || ''}
-                  onChange={(e) => setEditingProduct({ ...editingProduct, crimeDescription: e.target.value })}
-                  className="w-full bg-white border border-stone-300 rounded-xl p-2.5 text-xs text-stone-900 focus:border-red-800"
+                  onChange={(nextVal) => setEditingProduct({ ...editingProduct, crimeDescription: nextVal })}
+                  placeholder="اكتب الوصف التفصيلي مع العناوين والنقاط وتنسيق الخط..."
                 />
-              </div>
-
-              {/* Package Contents Editor (Edit Modal) */}
-              <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5 text-xs">
-                <label className="block font-black text-stone-900">
-                  محتويات ملف القضية ({(editingProduct.contents || []).length} عناصر)
-                </label>
-                <div className="space-y-1.5">
-                  {(editingProduct.contents || []).map((cItem, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={cItem}
-                        onChange={(e) => {
-                          const updated = [...(editingProduct.contents || [])];
-                          updated[idx] = e.target.value;
-                          setEditingProduct({ ...editingProduct, contents: updated });
-                        }}
-                        className="flex-1 bg-white border border-stone-300 rounded-xl px-3 py-1.5 text-stone-900"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditingProduct({
-                            ...editingProduct,
-                            contents: (editingProduct.contents || []).filter((_, i) => i !== idx)
-                          })
-                        }
-                        className="p-1.5 rounded-lg text-red-700 hover:bg-red-50 cursor-pointer"
-                        title="حذف المحتوى"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={editContentItemInput}
-                    onChange={(e) => setEditContentItemInput(e.target.value)}
-                    placeholder="أضف مستنداً أو دليلاً جديداً للملف..."
-                    className="flex-1 bg-white border border-stone-300 rounded-xl px-3 py-1.5"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!editContentItemInput.trim()) return;
-                      setEditingProduct({
-                        ...editingProduct,
-                        contents: [...(editingProduct.contents || []), editContentItemInput.trim()]
-                      });
-                      setEditContentItemInput('');
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-red-800 hover:bg-red-900 text-white font-bold cursor-pointer"
-                  >
-                    + إضافة محتوى
-                  </button>
-                </div>
               </div>
 
               {/* How To Play Steps Editor (Edit Modal) */}
               <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between">
                   <label className="font-black text-stone-900">
-                    خطوات "كيف أبدأ التحقيق الجنائي؟" ({(editingProduct.howToPlaySteps || []).length})
+                    خطوات "كيف أبدأ التحقيق؟" ({(editingProduct.howToPlaySteps || []).length})
                   </label>
                   <button
                     type="button"

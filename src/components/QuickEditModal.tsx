@@ -250,9 +250,9 @@ export const QuickEditModal: React.FC<QuickEditModalProps> = ({
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setFormSettings({ ...formSettings, announcementScrolling: false })}
+                    onClick={() => setFormSettings({ ...formSettings, announcementScrolling: false, announcementMotion: 'static' })}
                     className={`py-2 px-3 rounded-xl border font-bold text-xs cursor-pointer ${
-                      !formSettings.announcementScrolling
+                      formSettings.announcementMotion === 'static'
                         ? 'bg-red-800 text-white border-red-800'
                         : 'bg-white text-stone-800 border-stone-200'
                     }`}
@@ -261,9 +261,9 @@ export const QuickEditModal: React.FC<QuickEditModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setFormSettings({ ...formSettings, announcementScrolling: true })}
+                    onClick={() => setFormSettings({ ...formSettings, announcementScrolling: true, announcementMotion: 'marquee' })}
                     className={`py-2 px-3 rounded-xl border font-bold text-xs cursor-pointer ${
-                      formSettings.announcementScrolling
+                      formSettings.announcementMotion !== 'static'
                         ? 'bg-red-800 text-white border-red-800'
                         : 'bg-white text-stone-800 border-stone-200'
                     }`}
@@ -1145,6 +1145,20 @@ export const QuickEditModal: React.FC<QuickEditModalProps> = ({
           {/* SECTION: TRUST BADGES & CUSTOM FEATURES */}
           {type === 'badges' && (
             <div className="space-y-4">
+              <label className="flex items-center justify-between p-3 rounded-xl bg-stone-50 border border-stone-200 cursor-pointer">
+                <span className="font-bold text-xs text-stone-800">إظهار شريط المميزات الأربعة فوق التذييل</span>
+                <input
+                  type="checkbox"
+                  checked={formSettings.sections?.showTrustBadges !== false}
+                  onChange={(e) =>
+                    setFormSettings({
+                      ...formSettings,
+                      sections: { ...formSettings.sections, showTrustBadges: e.target.checked }
+                    })
+                  }
+                  className="w-4 h-4 accent-red-800"
+                />
+              </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {[
                   { key: 1, title: formSettings.badge1Title, sub: formSettings.badge1Subtitle, enabled: formSettings.badge1Enabled !== false },
@@ -1335,6 +1349,20 @@ export const QuickEditModal: React.FC<QuickEditModalProps> = ({
                       <span className="font-bold text-stone-800">{item.label}</span>
                     </label>
                   ))}
+                  <label className="flex items-center gap-2 p-2 rounded-lg bg-white border border-stone-200 cursor-pointer sm:col-span-2">
+                    <input
+                      type="checkbox"
+                      checked={formSettings.sections?.showTrustBadges !== false}
+                      onChange={(e) =>
+                        setFormSettings({
+                          ...formSettings,
+                          sections: { ...formSettings.sections, showTrustBadges: e.target.checked }
+                        })
+                      }
+                      className="accent-red-800"
+                    />
+                    <span className="font-bold text-stone-800">شريط المميزات الأربعة (فوق التذييل)</span>
+                  </label>
                 </div>
               </div>
 
@@ -1367,6 +1395,66 @@ export const QuickEditModal: React.FC<QuickEditModalProps> = ({
                   onChange={(e) => setFormSettings({ ...formSettings, footerCopyrightText: e.target.value })}
                   className="w-full bg-white border border-stone-300 rounded-xl px-3 py-2 text-xs text-stone-900"
                 />
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-black text-stone-900">التحكم في عمود المساعدة:</span>
+                  <input
+                    type="text"
+                    value={formSettings.footerHelpTitle ?? 'المساعدة'}
+                    onChange={(e) => setFormSettings({ ...formSettings, footerHelpTitle: e.target.value })}
+                    className="w-36 bg-white border border-stone-300 rounded-lg px-2.5 py-1 font-bold text-stone-900"
+                  />
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-white border border-stone-200 space-y-1.5">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="font-bold text-stone-800">بند الشحن والتوصيل</span>
+                    <input
+                      type="checkbox"
+                      checked={formSettings.showFooterShippingLink !== false}
+                      onChange={(e) => setFormSettings({ ...formSettings, showFooterShippingLink: e.target.checked })}
+                      className="accent-red-800"
+                    />
+                  </label>
+                  <input
+                    type="text"
+                    value={formSettings.footerShippingTitle ?? 'الشحن والتوصيل'}
+                    onChange={(e) => setFormSettings({ ...formSettings, footerShippingTitle: e.target.value })}
+                    className="w-full bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1 font-bold"
+                  />
+                  <textarea
+                    rows={2}
+                    value={formSettings.footerShippingText ?? ''}
+                    onChange={(e) => setFormSettings({ ...formSettings, footerShippingText: e.target.value })}
+                    className="w-full bg-stone-50 border border-stone-300 rounded-lg p-2"
+                  />
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-white border border-stone-200 space-y-1.5">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="font-bold text-stone-800">بند المرتجعات والخصوصية</span>
+                    <input
+                      type="checkbox"
+                      checked={formSettings.showFooterReturnPrivacyLink !== false}
+                      onChange={(e) => setFormSettings({ ...formSettings, showFooterReturnPrivacyLink: e.target.checked })}
+                      className="accent-red-800"
+                    />
+                  </label>
+                  <input
+                    type="text"
+                    value={formSettings.footerReturnPrivacyTitle ?? 'المرتجعات والخصوصية'}
+                    onChange={(e) => setFormSettings({ ...formSettings, footerReturnPrivacyTitle: e.target.value })}
+                    className="w-full bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1 font-bold"
+                  />
+                  <textarea
+                    rows={2}
+                    value={formSettings.footerReturnPrivacyText ?? ''}
+                    onChange={(e) => setFormSettings({ ...formSettings, footerReturnPrivacyText: e.target.value })}
+                    className="w-full bg-stone-50 border border-stone-300 rounded-lg p-2"
+                  />
+                </div>
               </div>
             </div>
           )}
@@ -1642,6 +1730,22 @@ export const QuickEditModal: React.FC<QuickEditModalProps> = ({
                     onChange={(e) => updateW({ couponCode: e.target.value.toUpperCase() })}
                     className="w-full bg-white border border-stone-300 rounded-xl px-3 py-2 text-xs font-mono font-bold"
                   />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-stone-700 mb-1">
+                    رسالة الواتساب الجاهزة (لإعداد الرد التلقائي بالكوبون)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={wOffer.whatsappMessage ?? 'مرحباً، أريد كوبون المحقق 🔍\nرقمي: {phone}'}
+                    onChange={(e) => updateW({ whatsappMessage: e.target.value })}
+                    placeholder="مثال: أريد كوبون المحقق 🔍"
+                    className="w-full bg-white border border-stone-300 rounded-xl p-2.5 text-xs font-bold"
+                  />
+                  <p className="text-[10px] text-stone-500 mt-1">
+                    تفتح جاهزة في واتساب العميل ليرسلها لكِ وتردي تلقائياً بالكوبون (يمكنكِ استخدام {'{phone}'} لرقمه).
+                  </p>
                 </div>
 
                 <div>

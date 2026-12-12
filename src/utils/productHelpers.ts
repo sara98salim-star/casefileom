@@ -4,7 +4,14 @@ export interface EffectivePriceInfo {
   currentPrice: number;
   originalPrice?: number;
   hasActiveDiscount: boolean;
+  isExpired?: boolean;
   discountLabel?: string;
+}
+
+export function isProductDiscountExpired(product: CaseProduct): boolean {
+  if (!product.discountEnabled || !product.discountEndDate) return false;
+  const today = new Date().toISOString().split('T')[0];
+  return today > product.discountEndDate;
 }
 
 export function getEffectiveProductPrice(product: CaseProduct): EffectivePriceInfo {
@@ -15,6 +22,7 @@ export function getEffectiveProductPrice(product: CaseProduct): EffectivePriceIn
       currentPrice: basePrice,
       originalPrice: product.originalPrice && product.originalPrice > basePrice ? product.originalPrice : undefined,
       hasActiveDiscount: Boolean(product.originalPrice && product.originalPrice > basePrice),
+      isExpired: false,
     };
   }
 
@@ -22,15 +30,17 @@ export function getEffectiveProductPrice(product: CaseProduct): EffectivePriceIn
   if (product.discountStartDate && today < product.discountStartDate) {
     return {
       currentPrice: basePrice,
-      originalPrice: product.originalPrice,
+      originalPrice: undefined,
       hasActiveDiscount: false,
+      isExpired: false,
     };
   }
   if (product.discountEndDate && today > product.discountEndDate) {
     return {
       currentPrice: basePrice,
-      originalPrice: product.originalPrice,
+      originalPrice: undefined,
       hasActiveDiscount: false,
+      isExpired: true,
     };
   }
 
@@ -47,14 +57,32 @@ export function getEffectiveProductPrice(product: CaseProduct): EffectivePriceIn
 
   return {
     currentPrice: Number(discounted.toFixed(3)),
-    originalPrice: basePrice,
+    originalPrice: discounted < basePrice ? basePrice : undefined,
     hasActiveDiscount: discounted < basePrice,
+    isExpired: false,
     discountLabel: label,
   };
 }
 
+export function formatPlayersLabel(raw?: string): string {
+  const text = String(raw || '').trim();
+  if (!text) return '1 - 4 لاعبين';
+  return text
+    .replace(/المحققين/g, 'اللاعبين')
+    .replace(/محققين/g, 'لاعبين')
+    .replace(/المحققون/g, 'اللاعبون')
+    .replace(/محققون/g, 'لاعبون')
+    .replace(/محقق/g, 'لاعب');
+}
+
 export function getProductBadgeMeta(product: CaseProduct): { label: string; className: string } | null {
   const badge = product.productBadge;
+  if (badge === 'none') {
+    return null;
+  }
+  if (badge === 'sale') {
+    return { label: 'تخفيض', className: 'bg-rose-700 text-white' };
+  }
   if (badge === 'new') {
     return { label: 'جديد ✨', className: 'bg-emerald-700 text-white' };
   }
@@ -67,8 +95,16 @@ export function getProductBadgeMeta(product: CaseProduct): { label: string; clas
   if (badge === 'limited') {
     return { label: 'إصدار محدود', className: 'bg-purple-800 text-white' };
   }
+  if (badge === 'exclusive') {
+    return { label: 'حصري', className: 'bg-stone-900 text-white' };
+  }
+  if (badge === 'custom') {
+    const label = (product.customBadgeLabel || '').trim();
+    if (!label) return null;
+    return { label, className: 'bg-indigo-700 text-white' };
+  }
   if (badge === 'bestseller' || (!badge && product.isBestSeller)) {
-    return { label: 'الأكثر طلباً', className: 'bg-red-900 text-white' };
+    return { label: 'الأكثر مبيعاً', className: 'bg-red-900 text-white' };
   }
   return null;
 }

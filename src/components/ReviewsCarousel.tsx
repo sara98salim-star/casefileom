@@ -63,11 +63,8 @@ export const ReviewsCarousel: React.FC<ReviewsCarouselProps> = ({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--kshk-border)] pb-4">
         <div>
           <h2 className="font-heading text-xl sm:text-2xl font-bold tracking-tight text-[var(--kshk-fg)]">
-            ماذا يقول الذين حلوا القضايا؟
+            آراء العملاء
           </h2>
-          <p className="text-xs text-[var(--kshk-muted)] mt-1">
-            انطباعات المحققين وتقييماتهم التفصيلية لكل قضية
-          </p>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">

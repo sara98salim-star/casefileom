@@ -27,7 +27,16 @@ export interface Suspect {
   statement: string;
 }
 
-export type ProductBadgeType = 'none' | 'new' | 'featured' | 'hot' | 'limited' | 'bestseller';
+export type ProductBadgeType =
+  | 'none'
+  | 'sale'
+  | 'featured'
+  | 'bestseller'
+  | 'limited'
+  | 'exclusive'
+  | 'hot'
+  | 'new'
+  | 'custom';
 
 export type TrustBadgeIconName =
   | 'ShieldCheck'
@@ -91,6 +100,8 @@ export interface CaseProduct {
   minPurchaseQty?: number;
   maxPurchaseQty?: number;
   productBadge?: ProductBadgeType;
+  customBadgeLabel?: string;
+  isHidden?: boolean;
   digitalDeliveryUrl?: string;
   digitalFileName?: string;
   categoryIds?: string[];
@@ -236,6 +247,7 @@ export interface WelcomeOfferConfig {
   couponCode: string;
   floatingButtonText: string;
   deliveryMode?: 'whatsapp' | 'direct';
+  whatsappMessage?: string;
 }
 
 export interface NotificationSettings {
@@ -378,6 +390,7 @@ export interface StoreSettings {
   announcementText: string;
   showAnnouncement: boolean;
   announcementScrolling?: boolean;
+  announcementMotion?: 'marquee' | 'static';
   subBannerEnabled?: boolean;
   subBannerText?: string;
   subBannerBgColor?: string;
@@ -497,6 +510,15 @@ export interface StoreSettings {
   showFooterContactCol?: boolean;
   showFooterPaymentBar?: boolean;
   footerCustomNote?: string;
+  footerHelpTitle?: string;
+  showFooterShippingLink?: boolean;
+  footerShippingTitle?: string;
+  footerShippingText?: string;
+  showFooterReturnPrivacyLink?: boolean;
+  footerReturnPrivacyTitle?: string;
+  footerReturnPrivacyText?: string;
+  orderSuccessTitle?: string;
+  orderSuccessMessage?: string;
 
   // Categories (التصنيفات)
   categories: CategoryItem[];

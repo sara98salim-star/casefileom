@@ -75,30 +75,42 @@ export const Header: React.FC<HeaderProps> = ({
       className="relative z-40 bg-white border-b border-[#E9EDF3] text-[#0B1220]"
     >
       {/* Top Announcement Bar — text-only, static or scrolling (colored strip) */}
-      {settings.showAnnouncement && settings.announcementText?.trim() && (
-        <div className="bg-[var(--kshk-primary)] py-2 text-xs text-white font-semibold overflow-hidden">
-          {settings.announcementScrolling ? (
-            <div className="kshk-marquee-track">
-              <span className="px-10 whitespace-nowrap shrink-0">
-                {settings.announcementText}
-              </span>
-              <span className="px-10 whitespace-nowrap shrink-0" aria-hidden="true">
-                {settings.announcementText}
-              </span>
-              <span className="px-10 whitespace-nowrap shrink-0" aria-hidden="true">
-                {settings.announcementText}
-              </span>
-              <span className="px-10 whitespace-nowrap shrink-0" aria-hidden="true">
-                {settings.announcementText}
-              </span>
-            </div>
-          ) : (
-            <div className="max-w-7xl mx-auto px-4 text-center">
-              <span className="block truncate">{settings.announcementText}</span>
-            </div>
-          )}
-        </div>
-      )}
+      {settings.showAnnouncement && settings.announcementText?.trim() && (() => {
+        const shouldScroll = settings.announcementMotion
+          ? settings.announcementMotion === 'marquee'
+          : true;
+        return (
+          <div
+            className="bg-[var(--kshk-primary)] py-2 text-xs text-white font-semibold overflow-hidden select-none"
+            dir="ltr"
+          >
+            {shouldScroll ? (
+              <div className="kshk-marquee-track">
+                <div className="kshk-marquee-group" dir="rtl">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <span key={`a-${idx}`} className="inline-flex items-center gap-6 px-6 whitespace-nowrap shrink-0">
+                      <span>{settings.announcementText}</span>
+                      <span className="opacity-50" aria-hidden="true">✦</span>
+                    </span>
+                  ))}
+                </div>
+                <div className="kshk-marquee-group" dir="rtl" aria-hidden="true">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <span key={`b-${idx}`} className="inline-flex items-center gap-6 px-6 whitespace-nowrap shrink-0">
+                      <span>{settings.announcementText}</span>
+                      <span className="opacity-50">✦</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="max-w-7xl mx-auto px-4 text-center" dir="rtl">
+                <span className="block truncate">{settings.announcementText}</span>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Main Classic White Navbar */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 bg-white">

@@ -1,12 +1,37 @@
 import 'dotenv/config';
 import express from 'express';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { handler as telegramHandler } from './netlify/functions/telegram-notify.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+function resolveServerPort(): number {
+  const portArgIdx = process.argv.findIndex((arg) => arg === '--port' || arg === '-p');
+  if (portArgIdx >= 0 && process.argv[portArgIdx + 1]) {
+    const parsed = Number(process.argv[portArgIdx + 1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const eqArg = process.argv.find((arg) => arg.startsWith('--port='));
+  if (eqArg) {
+    const parsed = Number(eqArg.slice('--port='.length));
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  if (process.env.DEFAULT_APP_PORT) {
+    const parsed = Number(process.env.DEFAULT_APP_PORT);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const envPort = Number(process.env.PORT);
+  const nginxPort = Number(process.env.NGINX_PORT);
+  if (Number.isFinite(envPort) && envPort > 0 && envPort !== nginxPort) {
+    return envPort;
+  }
+  return 3000;
+}
+
+const PORT = resolveServerPort();
 const ORDER_ID_REGEX = /^[a-zA-Z0-9_-]{3,64}$/;
 const SESSION_ID_REGEX = /^[a-zA-Z0-9_-]{6,128}$/;
 
@@ -665,10 +690,44 @@ async function startServer() {
     res.status(200).json({ received: true, eventType });
   });
 
+  app.get('/api/telegram/status', async (req, res) => {
+    try {
+      const result = await telegramHandler({
+        httpMethod: 'GET',
+        path: req.path,
+        headers: req.headers,
+        body: null,
+      });
+      res.status(result.statusCode || 200).set(result.headers || {}).send(result.body);
+    } catch {
+      res.status(500).json({ error: 'TELEGRAM_STATUS_ERROR' });
+    }
+  });
+
+  app.post('/api/telegram/notify', async (req, res) => {
+    try {
+      const result = await telegramHandler({
+        httpMethod: 'POST',
+        path: req.path,
+        headers: req.headers,
+        body: JSON.stringify(req.body ?? {}),
+      });
+      res.status(result.statusCode || 200).set(result.headers || {}).send(result.body);
+    } catch {
+      res.status(500).json({ error: 'TELEGRAM_NOTIFY_ERROR' });
+    }
+  });
+
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: hmrDisabled ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -686,7 +745,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Case File Storefront server running on port ${PORT}`);
   });
 }

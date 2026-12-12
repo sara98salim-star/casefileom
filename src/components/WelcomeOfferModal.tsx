@@ -6,8 +6,7 @@ import {
   Check,
   MessageCircle,
   Sparkles,
-  Edit3,
-  Phone
+  Edit3
 } from 'lucide-react';
 import { StoreSettings, WelcomeOfferConfig } from '../types/store';
 
@@ -24,6 +23,28 @@ interface WelcomeOfferModalProps {
 const DISMISS_STORAGE_KEY = 'case_file_welcome_dismissed';
 const LEADS_STORAGE_KEY = 'case_file_whatsapp_leads';
 
+const COUNTRY_CODES = [
+  { code: '+968', label: 'عُمان', flag: '🇴🇲', placeholder: '9XXXXXXX' },
+  { code: '+971', label: 'الإمارات', flag: '🇦🇪', placeholder: '5XXXXXXXX' },
+  { code: '+966', label: 'السعودية', flag: '🇸🇦', placeholder: '5XXXXXXXX' },
+  { code: '+974', label: 'قطر', flag: '🇶🇦', placeholder: 'XXXXXXXX' },
+  { code: '+965', label: 'الكويت', flag: '🇰🇼', placeholder: 'XXXXXXXX' },
+  { code: '+973', label: 'البحرين', flag: '🇧🇭', placeholder: 'XXXXXXXX' },
+  { code: '+20', label: 'مصر', flag: '🇪🇬', placeholder: '1XXXXXXXXX' },
+  { code: '+962', label: 'الأردن', flag: '🇯🇴', placeholder: '7XXXXXXXX' },
+  { code: '+964', label: 'العراق', flag: '🇮🇶', placeholder: '7XXXXXXXXX' },
+  { code: '+967', label: 'اليمن', flag: '🇾🇪', placeholder: '7XXXXXXXX' },
+  { code: '+961', label: 'لبنان', flag: '🇱🇧', placeholder: 'XXXXXXXX' },
+  { code: '+212', label: 'المغرب', flag: '🇲🇦', placeholder: '6XXXXXXXX' },
+  { code: '+216', label: 'تونس', flag: '🇹🇳', placeholder: 'XXXXXXXX' },
+  { code: '+213', label: 'الجزائر', flag: '🇩🇿', placeholder: 'XXXXXXXXX' },
+  { code: '+249', label: 'السودان', flag: '🇸🇩', placeholder: '9XXXXXXXX' },
+  { code: '+44', label: 'بريطانيا', flag: '🇬🇧', placeholder: '7XXXXXXXXX' },
+  { code: '+1', label: 'أمريكا / كندا', flag: '🇺🇸', placeholder: 'XXXXXXXXXX' }
+];
+
+const DEFAULT_WHATSAPP_TRIGGER_MESSAGE = 'مرحباً، أريد كوبون المحقق 🔍\nرقمي: {phone}';
+
 export const DEFAULT_WELCOME_OFFER: WelcomeOfferConfig = {
   enabled: true,
   imageUrl: '/src/assets/images/product_case_box_deluxe_1793955872923.jpg',
@@ -35,8 +56,51 @@ export const DEFAULT_WELCOME_OFFER: WelcomeOfferConfig = {
     '*بتعبئة هذا النموذج ستقوم بالتسجيل لتلقي رسائلنا على الواتس ويمكنك الالغاء في اي وقت',
   couponCode: 'CASE2FREE',
   floatingButtonText: 'عرض المحقق',
-  deliveryMode: 'whatsapp'
+  deliveryMode: 'whatsapp',
+  whatsappMessage: DEFAULT_WHATSAPP_TRIGGER_MESSAGE
 };
+
+function toWesternDigits(value: string): string {
+  return value
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+}
+
+function normalizeWelcomePhone(
+  rawPhone: string,
+  dialCode: string
+): {
+  valid: boolean;
+  localDigits: string;
+  fullDigits: string;
+  formattedPhone: string;
+} {
+  const dialDigits = dialCode.replace(/\D/g, '');
+  let digits = toWesternDigits(rawPhone).replace(/\D/g, '');
+
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+
+  // If user entered/pasted the selected country code at the start, avoid duplicating it
+  if (dialDigits && digits.startsWith(dialDigits) && digits.length - dialDigits.length >= 7) {
+    digits = digits.slice(dialDigits.length);
+  }
+
+  // Remove single leading local 0 (e.g. 0501234567 -> 501234567)
+  if (digits.startsWith('0') && digits.length >= 8) {
+    digits = digits.slice(1);
+  }
+
+  const valid = digits.length >= 7 && digits.length <= 15;
+  const fullDigits = `${dialDigits}${digits}`;
+  return {
+    valid,
+    localDigits: digits,
+    fullDigits,
+    formattedPhone: `+${fullDigits}`
+  };
+}
 
 export const WelcomeOfferModal: React.FC<WelcomeOfferModalProps> = ({
   settings,
@@ -63,10 +127,12 @@ export const WelcomeOfferModal: React.FC<WelcomeOfferModalProps> = ({
     }
   });
 
+  const [countryCode, setCountryCode] = useState('+968');
   const [phoneInput, setPhoneInput] = useState('');
   const [nameInput, setNameInput] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
+  const [submittedFormattedPhone, setSubmittedFormattedPhone] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
   const [couponAppliedNotice, setCouponAppliedNotice] = useState<string | null>(null);
 
@@ -79,9 +145,16 @@ export const WelcomeOfferModal: React.FC<WelcomeOfferModalProps> = ({
   }
 
   const primaryColor = settings.primaryColor || '#800000';
-  const whatsappTarget = (settings.supportWhatsapp || settings.whatsapp || '96891234567').replace(/\D/g, '');
+  let whatsappTarget = toWesternDigits(settings.supportWhatsapp || settings.whatsapp || '96891234567')
+    .replace(/\D/g, '')
+    .replace(/^00/, '');
+  if (whatsappTarget.length === 8 && /^[79]/.test(whatsappTarget)) {
+    whatsappTarget = `968${whatsappTarget}`;
+  }
+
   const cleanCode = (offer.couponCode || 'CASE2FREE').trim().toUpperCase();
   const isWhatsappOnlyMode = offer.deliveryMode !== 'direct';
+  const selectedCountry = COUNTRY_CODES.find((c) => c.code === countryCode) || COUNTRY_CODES[0];
 
   const handleDismiss = () => {
     setIsOpen(false);
@@ -94,36 +167,48 @@ export const WelcomeOfferModal: React.FC<WelcomeOfferModalProps> = ({
     setIsOpen(true);
   };
 
-  const buildWhatsappUrl = (phoneVal: string, nameVal: string) => {
-    const msg = isWhatsappOnlyMode
-      ? `مرحباً متجر ${settings.storeName} 🔍\n` +
-        `أرغب بالحصول على كوبون العرض الترحيبي (${offer.subtitle})\n` +
-        `رقمي: ${phoneVal.trim()}` +
-        (nameVal.trim() ? `\nالاسم: ${nameVal.trim()}` : '')
-      : `مرحباً متجر ${settings.storeName} 🔍\n` +
-        `أرغب بالحصول على كود العرض الترحيبي (${offer.subtitle}): ${cleanCode}\n` +
-        `رقمي المسجل: ${phoneVal.trim()}` +
-        (nameVal.trim() ? `\nالاسم: ${nameVal.trim()}` : '');
+  const buildWhatsappUrl = (formattedPhone: string, nameVal: string) => {
+    const template =
+      offer.whatsappMessage && offer.whatsappMessage.trim()
+        ? offer.whatsappMessage.trim()
+        : isWhatsappOnlyMode
+        ? DEFAULT_WHATSAPP_TRIGGER_MESSAGE
+        : `مرحباً متجر {storeName} 🔍\nأرغب بالحصول على كود العرض الترحيبي ({subtitle}): {coupon}\nرقمي المسجل: {phone}`;
+
+    const msg = template
+      .replace(/\{phone\}/g, formattedPhone)
+      .replace(/\{countryCode\}/g, countryCode)
+      .replace(/\{name\}/g, nameVal.trim() || 'محقق')
+      .replace(/\{subtitle\}/g, offer.subtitle || '')
+      .replace(/\{storeName\}/g, settings.storeName || 'ملف قضية')
+      .replace(/\{coupon\}/g, cleanCode);
+
     return `https://wa.me/${whatsappTarget}?text=${encodeURIComponent(msg)}`;
   };
 
-  const whatsappUrl = buildWhatsappUrl(phoneInput, nameInput);
+  const currentNormalized = normalizeWelcomePhone(phoneInput, countryCode);
+  const effectivePhoneForLink =
+    submittedFormattedPhone ||
+    (currentNormalized.valid ? currentNormalized.formattedPhone : `${countryCode}${toWesternDigits(phoneInput).replace(/\D/g, '')}`);
+  const whatsappUrl = buildWhatsappUrl(effectivePhoneForLink, nameInput);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanedDigits = phoneInput.replace(/\D/g, '');
-    if (cleanedDigits.length < 8) {
-      setFormError('يرجى إدخال رقم واتساب صحيح (مثال: 91234567 أو 96891234567)');
+    const normalized = normalizeWelcomePhone(phoneInput, countryCode);
+    if (!normalized.valid) {
+      setFormError('يرجى اختيار رمز الدولة وإدخال رقم الهاتف بشكل صحيح (7 أرقام على الأقل)');
       return;
     }
 
     setFormError(null);
+    setSubmittedFormattedPhone(normalized.formattedPhone);
+
     try {
       const existingRaw = localStorage.getItem(LEADS_STORAGE_KEY);
       const existing = existingRaw ? (JSON.parse(existingRaw) as Array<Record<string, string>>) : [];
       const lead = {
         name: nameInput.trim() || 'محقق جديد',
-        phone: cleanedDigits,
+        phone: normalized.formattedPhone,
         couponCode: isWhatsappOnlyMode ? 'WHATSAPP_DELIVERY' : cleanCode,
         createdAt: new Date().toISOString()
       };
@@ -135,7 +220,7 @@ export const WelcomeOfferModal: React.FC<WelcomeOfferModalProps> = ({
     if (isWhatsappOnlyMode) {
       try {
         const link = document.createElement('a');
-        link.href = buildWhatsappUrl(phoneInput, nameInput);
+        link.href = buildWhatsappUrl(normalized.formattedPhone, nameInput);
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
         document.body.appendChild(link);
@@ -146,12 +231,13 @@ export const WelcomeOfferModal: React.FC<WelcomeOfferModalProps> = ({
     }
 
     if (onApplyCoupon && cleanCode) {
-      try {
-        const res = await onApplyCoupon(cleanCode);
-        if (res.success) {
-          setCouponAppliedNotice(`تم تفعيل الكود ${cleanCode} في سلتك تلقائياً!`);
-        }
-      } catch {}
+      void onApplyCoupon(cleanCode)
+        .then((res) => {
+          if (res.success) {
+            setCouponAppliedNotice(`تم تفعيل الكود ${cleanCode} في سلتك تلقائياً!`);
+          }
+        })
+        .catch(() => {});
     }
   };
 
@@ -250,7 +336,7 @@ export const WelcomeOfferModal: React.FC<WelcomeOfferModalProps> = ({
               </div>
 
               {!submitted ? (
-                <form onSubmit={handleSubmit} className="space-y-2.5 pt-0.5">
+                <form onSubmit={handleSubmit} noValidate className="space-y-2.5 pt-0.5">
                   <div className="space-y-1.5 text-right">
                     <input
                       type="text"
@@ -259,16 +345,36 @@ export const WelcomeOfferModal: React.FC<WelcomeOfferModalProps> = ({
                       placeholder="اسم المحقق (اختياري)"
                       className="w-full bg-white border border-stone-300 rounded-xl px-3 py-2 text-xs text-stone-900 focus:outline-none focus:border-red-800"
                     />
-                    <div className="relative">
-                      <Phone className="w-3.5 h-3.5 text-stone-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+
+                    {/* Country Code Selector + Phone Input */}
+                    <div dir="ltr" className="flex items-stretch gap-1.5">
+                      <select
+                        aria-label="رمز الدولة"
+                        value={countryCode}
+                        onChange={(e) => {
+                          setCountryCode(e.target.value);
+                          if (formError) setFormError(null);
+                        }}
+                        className="w-[108px] shrink-0 bg-white border border-stone-300 rounded-xl px-2 py-2 text-xs font-bold text-stone-900 focus:outline-none focus:border-red-800 cursor-pointer"
+                      >
+                        {COUNTRY_CODES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.flag} {c.code} ({c.label})
+                          </option>
+                        ))}
+                      </select>
+
                       <input
                         type="tel"
-                        required
-                        dir="ltr"
+                        inputMode="tel"
+                        autoComplete="tel-national"
                         value={phoneInput}
-                        onChange={(e) => setPhoneInput(e.target.value)}
-                        placeholder="+968 9XXXXXXX"
-                        className="w-full bg-white border border-stone-300 rounded-xl pr-9 pl-3 py-2 text-xs font-mono font-bold text-stone-900 text-right focus:outline-none focus:border-red-800"
+                        onChange={(e) => {
+                          setPhoneInput(e.target.value);
+                          if (formError) setFormError(null);
+                        }}
+                        placeholder={selectedCountry.placeholder}
+                        className="flex-1 min-w-0 bg-white border border-stone-300 rounded-xl px-3 py-2 text-xs font-mono font-bold text-stone-900 text-left focus:outline-none focus:border-red-800"
                       />
                     </div>
                   </div>
@@ -296,8 +402,13 @@ export const WelcomeOfferModal: React.FC<WelcomeOfferModalProps> = ({
                 </form>
               ) : isWhatsappOnlyMode ? (
                 <div className="space-y-2.5 pt-1 animate-in fade-in">
-                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-950 leading-relaxed">
-                    تم تسجيل رقمك بنجاح! اضغطي الزر أدناه للانتقال إلى الواتساب واستلام كوبونك من فريق المتجر مباشرة.
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-950 leading-relaxed space-y-1">
+                    <div>
+                      تم تسجيل رقمك (<span dir="ltr" className="font-mono">{effectivePhoneForLink}</span>) بنجاح!
+                    </div>
+                    <div className="text-[11px] font-medium text-emerald-800">
+                      اضغط على الزر بالأسفل لإرسال رسالة الكوبون على الواتساب وسيصلك الرد بالكوبون فوراً.
+                    </div>
                   </div>
 
                   <a
@@ -307,16 +418,25 @@ export const WelcomeOfferModal: React.FC<WelcomeOfferModalProps> = ({
                     className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-md transition-all flex items-center justify-center gap-2"
                   >
                     <MessageCircle className="w-4 h-4" />
-                    <span>فتح الواتساب واستلام الكوبون 💬</span>
+                    <span>فتح الواتساب وإرسال الرسالة 💬</span>
                   </a>
 
-                  <button
-                    type="button"
-                    onClick={handleDismiss}
-                    className="w-full py-2 rounded-xl bg-stone-200/80 hover:bg-stone-200 text-stone-800 font-bold text-xs transition-colors cursor-pointer"
-                  >
-                    متابعة تصفح المتجر
-                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSubmitted(false)}
+                      className="py-2 rounded-xl bg-white border border-stone-200 hover:bg-stone-100 text-stone-700 font-bold text-[11px] transition-colors cursor-pointer"
+                    >
+                      تعديل الرقم
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDismiss}
+                      className="py-2 rounded-xl bg-stone-200/80 hover:bg-stone-200 text-stone-800 font-bold text-[11px] transition-colors cursor-pointer"
+                    >
+                      متابعة التصفح
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-2.5 pt-1 animate-in fade-in">

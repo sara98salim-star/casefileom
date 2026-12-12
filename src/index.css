@@ -174,24 +174,33 @@
   display: none;
 }
 
-/* Marquee animation for announcement bar */
-@keyframes kshk-marquee {
+/* Marquee animation for announcement bar (RTL-safe, seamless GPU-accelerated loop) */
+@keyframes kshk-marquee-rtl {
   0% {
-    transform: translateX(0%);
+    transform: translate3d(-50%, 0, 0);
   }
   100% {
-    transform: translateX(50%);
+    transform: translate3d(0%, 0, 0);
   }
 }
 
 .kshk-marquee-track {
   display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
   width: max-content;
-  animation: kshk-marquee 18s linear infinite;
+  will-change: transform;
+  animation: kshk-marquee-rtl 26s linear infinite;
 }
 
-.kshk-marquee-track:hover {
-  animation-play-state: paused;
+.kshk-marquee-group {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  min-width: 100vw;
+  justify-content: space-around;
+  align-items: center;
 }
 
 /* Underline reveal for nav links matching active storefront theme */
