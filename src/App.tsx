@@ -34,6 +34,7 @@ import { ProductModal } from './components/ProductModal';
 import { CartDrawer } from './components/CartDrawer';
 import { CheckoutModal } from './components/CheckoutModal';
 import { OrderTrackerModal } from './components/OrderTrackerModal';
+import { ContactModal } from './components/ContactModal';
 import { InvoiceModal } from './components/InvoiceModal';
 import { StoreBanner } from './components/StoreBanner';
 import { WishlistModal } from './components/WishlistModal';
@@ -225,6 +226,7 @@ export default function App() {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isTrackerOpen, setIsTrackerOpen] = useState(false);
+  const [isContactOpen, setIsContactOpen] = useState(false);
   const [trackerInitialQuery, setTrackerInitialQuery] = useState<string | undefined>(undefined);
   const [externalSuccessOrder, setExternalSuccessOrder] = useState<Order | null>(null);
   const [thawaniReturnBanner, setThawaniReturnBanner] = useState<{
@@ -309,6 +311,16 @@ export default function App() {
       }
       if (isAdminRoutePath()) {
         setCurrentView('admin');
+      }
+
+      // Contact form deep-link: /contact, #contact or ?contact=1
+      const contactPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+      if (
+        contactPath === '/contact' ||
+        window.location.hash.toLowerCase() === '#contact' ||
+        params.get('contact') === '1'
+      ) {
+        setIsContactOpen(true);
       }
 
       const thawaniStatus = params.get('thawani_status');
@@ -1365,6 +1377,7 @@ export default function App() {
       <Footer
         settings={settings}
         onOpenTracker={() => setIsTrackerOpen(true)}
+        onOpenContact={() => setIsContactOpen(true)}
       />
 
       {/* Welcome Offer Card Modal + Right-Side Floating "اكتشف القضية" Button */}
@@ -1494,6 +1507,18 @@ export default function App() {
         settings={settings}
         initialQuery={trackerInitialQuery}
         onLookupCloudOrder={handleLookupCloudOrder}
+      />
+
+      {/* Contact Form Modal */}
+      <ContactModal
+        isOpen={isContactOpen}
+        onClose={() => {
+          setIsContactOpen(false);
+          if (window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/contact') {
+            window.history.replaceState({}, '', '/');
+          }
+        }}
+        settings={settings}
       />
 
       {/* Wishlist Modal */}
