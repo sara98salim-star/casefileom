@@ -323,6 +323,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                 {order.giftRecipientName && (
                   <div className="text-stone-800">المهدى إليه: <strong>{order.giftRecipientName}</strong></div>
                 )}
+                {order.giftRecipientPhone && (
+                  <div className="text-stone-800">رقم المهدى إليه: <strong className="font-mono" dir="ltr">{order.giftRecipientPhone}</strong></div>
+                )}
                 {order.giftMessage && (
                   <div className="text-stone-700 italic">رسالة الإهداء: "{order.giftMessage}"</div>
                 )}

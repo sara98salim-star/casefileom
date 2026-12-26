@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useState, useEffect, useRef } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { collection, doc, onSnapshot } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, onSnapshot, query } from 'firebase/firestore';
 import { 
   CaseProduct, 
   CartItem, 
@@ -10,7 +10,6 @@ import {
   StoreSettings, 
   OrderStatus,
   Expense,
-  AbandonedCart,
   CustomerRecord,
   SallaApp
 } from './types/store';
@@ -21,7 +20,6 @@ import {
   INITIAL_REVIEWS, 
   INITIAL_SETTINGS,
   INITIAL_EXPENSES,
-  INITIAL_ABANDONED_CARTS,
   INITIAL_CUSTOMERS,
   INITIAL_SALLA_APPS,
   STORE_TEMPLATES,
@@ -45,6 +43,7 @@ import { FaqSection } from './components/FaqSection';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { safeLocalStorageSet } from './utils/imageUpload';
 import { playOrderChime } from './utils/productHelpers';
+import { submitOrderEmailNotification } from './utils/orderEmail';
 
 const AdminDashboard = lazy(() =>
   import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
@@ -85,7 +84,12 @@ import { Filter, Check, ShoppingBag } from 'lucide-react';
 const isStrictStorefrontPath = (): boolean => {
   if (typeof window === 'undefined') return false;
   const normalized = window.location.pathname.replace(/\/+$/, '').toLowerCase();
-  return normalized === '/casefile' || normalized.startsWith('/casefile/');
+  return (
+    normalized === '/casefile' ||
+    normalized.startsWith('/casefile/') ||
+    normalized === '/casefileom' ||
+    normalized.startsWith('/casefileom/')
+  );
 };
 
 const isAdminRoutePath = (): boolean => {
@@ -103,11 +107,56 @@ const LEGACY_DEMO_ORDER_IDS = new Set(['OM-9841', 'OM-9840', 'OM-9839']);
 const LEGACY_DEMO_CART_IDS = new Set(['cart-ab-01', 'cart-ab-02', 'cart-ab-03']);
 const LEGACY_DEMO_CUSTOMER_IDS = new Set(['cust-01', 'cust-02', 'cust-03', 'cust-04']);
 
+const CACHE_VERSION_KEY = 'case_file_cache_version';
+const CACHE_VERSION = '2';
+const PRODUCTS_CACHE_KEY = 'case_file_products_v2';
+const PRODUCTS_SYNCED_KEY = 'case_file_products_synced_v2';
+const REVIEWS_CACHE_KEY = 'case_file_reviews_v2';
+const REVIEWS_SYNCED_KEY = 'case_file_reviews_synced_v2';
+const SETTINGS_CACHE_KEY = 'case_file_settings_v2';
+const PUBLIC_FETCHED_AT_KEY = 'case_file_public_fetched_at_v2';
+const VISIBILITY_REFRESH_MIN_MS = 60 * 1000;
+
+// One-time purge of legacy v1 browser cache that could contain demo starter products
+if (typeof window !== 'undefined') {
+  try {
+    if (localStorage.getItem(CACHE_VERSION_KEY) !== CACHE_VERSION) {
+      localStorage.removeItem('case_file_products');
+      localStorage.removeItem('case_file_products_synced');
+      localStorage.removeItem('case_file_public_fetched_at');
+      localStorage.removeItem('case_file_reviews');
+      localStorage.removeItem('case_file_settings');
+      localStorage.setItem(CACHE_VERSION_KEY, CACHE_VERSION);
+    }
+  } catch {}
+}
+
+const isFirestoreQuotaError = (error: unknown): boolean => {
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  return (
+    code.includes('resource-exhausted') ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('quota exceeded')
+  );
+};
+
 export default function App() {
-  // Persistent Store State
+  // Persistent Store State (never fall back to hardcoded demo products on storefront load)
   const [products, setProducts] = useState<CaseProduct[]>(() => {
-    const saved = localStorage.getItem('case_file_products');
-    return saved ? JSON.parse(saved) : INITIAL_PRODUCTS;
+    try {
+      const synced = localStorage.getItem(PRODUCTS_SYNCED_KEY) === '1';
+      if (!synced) return [];
+      const saved = localStorage.getItem(PRODUCTS_CACHE_KEY);
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
   });
 
   const [orders, setOrders] = useState<Order[]>(() => {
@@ -127,8 +176,15 @@ export default function App() {
   });
 
   const [reviews, setReviews] = useState<Review[]>(() => {
-    const saved = localStorage.getItem('case_file_reviews');
-    return saved ? JSON.parse(saved) : INITIAL_REVIEWS;
+    try {
+      if (localStorage.getItem(REVIEWS_SYNCED_KEY) !== '1') return [];
+      const saved = localStorage.getItem(REVIEWS_CACHE_KEY);
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
   });
 
   const [expenses, setExpenses] = useState<Expense[]>(() => {
@@ -137,18 +193,12 @@ export default function App() {
   });
 
   const [wishlist, setWishlist] = useState<string[]>(() => {
-    const saved = localStorage.getItem('case_file_wishlist');
-    return saved ? JSON.parse(saved) : ['case-01'];
-  });
-
-  const [abandonedCarts, setAbandonedCarts] = useState<AbandonedCart[]>(() => {
     try {
-      const saved = localStorage.getItem('case_file_abandoned_carts');
-      if (!saved) return INITIAL_ABANDONED_CARTS;
-      const parsed = JSON.parse(saved) as AbandonedCart[];
-      return Array.isArray(parsed) ? parsed.filter((c) => !LEGACY_DEMO_CART_IDS.has(c.id)) : INITIAL_ABANDONED_CARTS;
+      const saved = localStorage.getItem('case_file_wishlist');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
-      return INITIAL_ABANDONED_CARTS;
+      return [];
     }
   });
 
@@ -171,7 +221,7 @@ export default function App() {
 
   const [settings, setSettings] = useState<StoreSettings>(() => {
     try {
-      const saved = localStorage.getItem('case_file_settings');
+      const saved = localStorage.getItem(SETTINGS_CACHE_KEY);
       if (!saved) return INITIAL_SETTINGS;
       const parsed = stripNullishDeep(JSON.parse(saved) as Partial<StoreSettings>);
       return { ...INITIAL_SETTINGS, ...parsed };
@@ -184,12 +234,27 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [cloudHasStoreConfig, setCloudHasStoreConfig] = useState(false);
+  const [isProductsLoading, setIsProductsLoading] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(PRODUCTS_SYNCED_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const [cloudQuotaExceeded, setCloudQuotaExceeded] = useState(false);
   const [isCloudSyncing, setIsCloudSyncing] = useState(false);
   const [cloudSyncNotice, setCloudSyncNotice] = useState<string | null>(null);
   const isInitialOrdersSnapRef = useRef(true);
   const prevOrdersLenRef = useRef(0);
   const cloudHasStoreConfigRef = useRef(false);
   const hasSeededCloudRef = useRef(false);
+  const productsSyncedRef = useRef<boolean>((() => {
+    try {
+      return localStorage.getItem(PRODUCTS_SYNCED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  })());
 
   const isVerifiedAdmin = Boolean(
     firebaseUser &&
@@ -238,9 +303,11 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
 
-  // Synchronize to localStorage safely
+  // Synchronize to localStorage safely (only persist real cloud/admin products, never empty/uninitialized defaults)
   useEffect(() => {
-    safeLocalStorageSet('case_file_products', products);
+    if (productsSyncedRef.current) {
+      safeLocalStorageSet(PRODUCTS_CACHE_KEY, products);
+    }
   }, [products]);
 
   useEffect(() => {
@@ -252,7 +319,9 @@ export default function App() {
   }, [coupons]);
 
   useEffect(() => {
-    safeLocalStorageSet('case_file_settings', settings);
+    if (cloudHasStoreConfigRef.current) {
+      safeLocalStorageSet(SETTINGS_CACHE_KEY, settings);
+    }
   }, [settings]);
 
   useEffect(() => {
@@ -268,10 +337,6 @@ export default function App() {
   }, [wishlist]);
 
   useEffect(() => {
-    safeLocalStorageSet('case_file_abandoned_carts', abandonedCarts);
-  }, [abandonedCarts]);
-
-  useEffect(() => {
     safeLocalStorageSet('case_file_customers', customers);
   }, [customers]);
 
@@ -280,16 +345,18 @@ export default function App() {
   }, [sallaApps]);
 
   useEffect(() => {
-    safeLocalStorageSet('case_file_reviews', reviews);
+    if (reviews.length > 0 || localStorage.getItem(REVIEWS_SYNCED_KEY) === '1') {
+      safeLocalStorageSet(REVIEWS_CACHE_KEY, reviews);
+    }
   }, [reviews]);
 
   // Keep embedded device preview iframes immediately synced with Admin changes
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       try {
-        if (e.key === 'case_file_settings' && e.newValue) {
+        if (e.key === SETTINGS_CACHE_KEY && e.newValue) {
           setSettings(JSON.parse(e.newValue) as StoreSettings);
-        } else if (e.key === 'case_file_products' && e.newValue) {
+        } else if (e.key === PRODUCTS_CACHE_KEY && e.newValue) {
           setProducts(JSON.parse(e.newValue) as CaseProduct[]);
         }
       } catch {}
@@ -413,77 +480,142 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Public real-time listener for storeConfig/public (logo, name, banks, discounts, domain, etc.)
+  // Storefront data fetch: always pull latest public data immediately on open (while painting cached v2 data instantly),
+  // revalidate when returning to foreground after 60s, and use bounded real-time listeners inside /admin.
   useEffect(() => {
-    const unsub = onSnapshot(
-      doc(db, 'storeConfig', 'public'),
-      (snap) => {
-        if (snap.exists()) {
-          cloudHasStoreConfigRef.current = true;
-          setCloudHasStoreConfig(true);
-          const raw = snap.data() as Record<string, unknown>;
-          const { updatedAt: _ignoredUpdatedAt, ...rawWithoutUpdatedAt } = raw;
-          const cleanData = stripNullishDeep(rawWithoutUpdatedAt) as Partial<StoreSettings>;
-          const filteredCloudApps = Array.isArray(cleanData.sallaApps)
-            ? cleanData.sallaApps.filter((a) => a.id !== 'app-tamara' && a.id !== 'app-tabby')
-            : undefined;
-          setSettings((prev) => ({
-            ...INITIAL_SETTINGS,
-            ...stripNullishDeep(prev),
-            ...cleanData,
-            ...(filteredCloudApps ? { sallaApps: filteredCloudApps } : {})
-          }));
-        }
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.GET, 'storeConfig/public');
-      }
-    );
-    return () => unsub();
-  }, []);
+    let cancelled = false;
 
-  // Public real-time listener for products catalog
-  useEffect(() => {
-    const unsub = onSnapshot(
-      collection(db, 'products'),
-      (snap) => {
-        if (snap.size > 0 || cloudHasStoreConfigRef.current) {
-          const cloudProducts = snap.docs.map((d) => d.data() as CaseProduct);
-          setProducts(cloudProducts);
-        }
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'products');
-      }
-    );
-    return () => unsub();
-  }, []);
+    const applyStoreConfigData = (raw: Record<string, unknown>) => {
+      cloudHasStoreConfigRef.current = true;
+      setCloudHasStoreConfig(true);
+      const { updatedAt: _ignoredUpdatedAt, ...rawWithoutUpdatedAt } = raw;
+      const cleanData = stripNullishDeep(rawWithoutUpdatedAt) as Partial<StoreSettings>;
+      const filteredCloudApps = Array.isArray(cleanData.sallaApps)
+        ? cleanData.sallaApps.filter((a) => a.id !== 'app-tamara' && a.id !== 'app-tabby')
+        : undefined;
+      setSettings((prev) => {
+        const next: StoreSettings = {
+          ...INITIAL_SETTINGS,
+          ...stripNullishDeep(prev),
+          ...cleanData,
+          ...(filteredCloudApps ? { sallaApps: filteredCloudApps } : {})
+        };
+        safeLocalStorageSet(SETTINGS_CACHE_KEY, next);
+        return next;
+      });
+    };
 
-  // Public real-time listener for reviews
-  useEffect(() => {
-    const unsub = onSnapshot(
-      collection(db, 'reviews'),
-      (snap) => {
-        if (snap.size > 0 || cloudHasStoreConfigRef.current) {
-          const cloudReviews = snap.docs.map((d) => d.data() as Review);
-          if (cloudReviews.length > 0) {
-            setReviews(cloudReviews);
+    const applyProductsSnapshot = (cloudProducts: CaseProduct[]) => {
+      productsSyncedRef.current = true;
+      try {
+        localStorage.setItem(PRODUCTS_SYNCED_KEY, '1');
+      } catch {}
+      setProducts(cloudProducts);
+      safeLocalStorageSet(PRODUCTS_CACHE_KEY, cloudProducts);
+      setIsProductsLoading(false);
+    };
+
+    const applyReviewsSnapshot = (cloudReviews: Review[]) => {
+      try {
+        localStorage.setItem(REVIEWS_SYNCED_KEY, '1');
+      } catch {}
+      setReviews(cloudReviews);
+      safeLocalStorageSet(REVIEWS_CACHE_KEY, cloudReviews);
+    };
+
+    const handleListenerError = (error: unknown, op: OperationType, path: string) => {
+      if (isFirestoreQuotaError(error)) {
+        setCloudQuotaExceeded(true);
+        setIsProductsLoading(false);
+        return;
+      }
+      setIsProductsLoading(false);
+      console.error(`Firestore ${op} error at ${path}:`, error);
+    };
+
+    if (currentView === 'admin') {
+      const unsubConfig = onSnapshot(
+        doc(db, 'storeConfig', 'public'),
+        (snap) => {
+          if (snap.exists()) applyStoreConfigData(snap.data() as Record<string, unknown>);
+        },
+        (error) => handleListenerError(error, OperationType.GET, 'storeConfig/public')
+      );
+      const unsubProducts = onSnapshot(
+        query(collection(db, 'products'), limit(100)),
+        (snap) => {
+          if (snap.size > 0 || cloudHasStoreConfigRef.current || !snap.metadata.fromCache) {
+            applyProductsSnapshot(snap.docs.map((d) => d.data() as CaseProduct));
           }
-        }
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'reviews');
-      }
-    );
-    return () => unsub();
-  }, []);
+        },
+        (error) => handleListenerError(error, OperationType.LIST, 'products')
+      );
+      const unsubReviews = onSnapshot(
+        query(collection(db, 'reviews'), limit(100)),
+        (snap) => {
+          if (snap.size > 0 || cloudHasStoreConfigRef.current || !snap.metadata.fromCache) {
+            applyReviewsSnapshot(snap.docs.map((d) => d.data() as Review));
+          }
+        },
+        (error) => handleListenerError(error, OperationType.LIST, 'reviews')
+      );
+      return () => {
+        cancelled = true;
+        unsubConfig();
+        unsubProducts();
+        unsubReviews();
+      };
+    }
 
-  // Admin-only cloud seed & real-time listeners (orders, coupons, expenses)
+    const loadPublicStoreFresh = async () => {
+      try {
+        const [configSnap, productsSnap, reviewsSnap] = await Promise.all([
+          getDoc(doc(db, 'storeConfig', 'public')),
+          getDocs(query(collection(db, 'products'), limit(100))),
+          getDocs(query(collection(db, 'reviews'), limit(100))),
+        ]);
+        if (cancelled) return;
+        setCloudQuotaExceeded(false);
+        if (configSnap.exists()) {
+          applyStoreConfigData(configSnap.data() as Record<string, unknown>);
+        }
+        applyProductsSnapshot(productsSnap.docs.map((d) => d.data() as CaseProduct));
+        applyReviewsSnapshot(reviewsSnap.docs.map((d) => d.data() as Review));
+        try {
+          localStorage.setItem(PUBLIC_FETCHED_AT_KEY, String(Date.now()));
+        } catch {}
+      } catch (error) {
+        if (!cancelled) {
+          handleListenerError(error, OperationType.GET, 'storefront');
+        }
+      }
+    };
+
+    void loadPublicStoreFresh();
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const lastFetch = Number(localStorage.getItem(PUBLIC_FETCHED_AT_KEY) || '0');
+        if (Date.now() - lastFetch >= VISIBILITY_REFRESH_MIN_MS) {
+          void loadPublicStoreFresh();
+        }
+      } catch {}
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [currentView]);
+
+  // Admin-only real-time listeners (orders, coupons, expenses) — only attach when inside /admin
   useEffect(() => {
-    if (!authReady || !isVerifiedAdmin) return;
+    if (!authReady || !isVerifiedAdmin || currentView !== 'admin') return;
 
     let cancelled = false;
-    if (!hasSeededCloudRef.current) {
+    if (!hasSeededCloudRef.current && products.length > 0 && !cloudQuotaExceeded) {
       hasSeededCloudRef.current = true;
       seedStoreToCloudIfEmpty(products, settings, coupons, expenses, reviews)
         .then((seeded) => {
@@ -495,12 +627,16 @@ export default function App() {
           }
         })
         .catch((err) => {
-          console.error('Seed cloud failed:', err);
+          if (isFirestoreQuotaError(err)) {
+            setCloudQuotaExceeded(true);
+          } else {
+            console.error('Seed cloud failed:', err);
+          }
         });
     }
 
     const unsubOrders = onSnapshot(
-      collection(db, 'orders'),
+      query(collection(db, 'orders'), limit(200)),
       (snap) => {
         const cloudOrders = snap.docs
           .map((d) => d.data() as Order)
@@ -548,12 +684,16 @@ export default function App() {
         }
       },
       (error) => {
+        if (isFirestoreQuotaError(error)) {
+          setCloudQuotaExceeded(true);
+          return;
+        }
         handleFirestoreError(error, OperationType.LIST, 'orders');
       }
     );
 
     const unsubCoupons = onSnapshot(
-      collection(db, 'coupons'),
+      query(collection(db, 'coupons'), limit(100)),
       (snap) => {
         if (snap.size > 0 || cloudHasStoreConfigRef.current || !snap.metadata.fromCache) {
           const cloudCoupons = snap.docs.map((d) => {
@@ -567,18 +707,26 @@ export default function App() {
         }
       },
       (error) => {
+        if (isFirestoreQuotaError(error)) {
+          setCloudQuotaExceeded(true);
+          return;
+        }
         handleFirestoreError(error, OperationType.LIST, 'coupons');
       }
     );
 
     const unsubExpenses = onSnapshot(
-      collection(db, 'expenses'),
+      query(collection(db, 'expenses'), limit(200)),
       (snap) => {
         if (snap.size > 0 || cloudHasStoreConfigRef.current || !snap.metadata.fromCache) {
           setExpenses(snap.docs.map((d) => d.data() as Expense));
         }
       },
       (error) => {
+        if (isFirestoreQuotaError(error)) {
+          setCloudQuotaExceeded(true);
+          return;
+        }
         handleFirestoreError(error, OperationType.LIST, 'expenses');
       }
     );
@@ -589,7 +737,7 @@ export default function App() {
       unsubCoupons();
       unsubExpenses();
     };
-  }, [authReady, isVerifiedAdmin]);
+  }, [authReady, isVerifiedAdmin, currentView]);
 
   // Cart Handlers
   const handleAddToCart = (product: CaseProduct, quantity: number = 1) => {
@@ -645,39 +793,39 @@ export default function App() {
   };
 
   const handleApplyCoupon = async (code: string) => {
-    const clean = code.trim().toUpperCase();
-    let found = coupons.find(c => c.code.toUpperCase() === clean && c.isActive);
-    if (!found) {
-      try {
-        const cloudCoupon = await lookupCouponFromCloud(clean);
-        if (cloudCoupon && cloudCoupon.isActive) {
-          found = cloudCoupon;
-        }
-      } catch {
-        // ignore if offline
+    const clean = sanitizeCouponCode(code);
+    if (!clean) {
+      return { success: false, message: 'يرجى إدخال كود خصم صحيح' };
+    }
+    let found: Coupon | undefined;
+    try {
+      const cloudCoupon = await lookupCouponFromCloud(clean);
+      if (cloudCoupon) {
+        found = cloudCoupon;
+      }
+    } catch {
+      found = coupons.find(c => sanitizeCouponCode(c.code) === clean);
+    }
+    if (!found || !found.isActive) {
+      return { success: false, message: 'كود الخصم غير صحيح أو موقوف' };
+    }
+    if (found.expiryDate) {
+      const today = new Date().toISOString().slice(0, 10);
+      if (found.expiryDate < today) {
+        return { success: false, message: 'انتهت صلاحية كود الخصم' };
       }
     }
-    if (!found) {
-      return { success: false, message: 'كود الخصم غير صحيح أو منتهي الصلاحية' };
-    }
     setAppliedCoupon(found);
-    return { success: true, message: `تم تفعيل الخصم بنجاح!` };
+    return { success: true, message: `تم تفعيل كود الخصم (${found.code}) بنجاح!` };
   };
 
   const handleRemoveCoupon = () => {
     setAppliedCoupon(null);
   };
 
-  const notifyTelegramOrder = (order: Order) => {
-    try {
-      fetch('/api/telegram/notify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: 'order', order }),
-      }).catch(() => {});
-    } catch {
-      // non-blocking order alert
-    }
+  const notifyOrderByEmail = (order: Order) => {
+    if (settings.emailOrderAlerts === false) return;
+    void submitOrderEmailNotification(order, settings.email);
   };
 
   const handleOrderCompleted = async (newOrder: Order) => {
@@ -733,7 +881,7 @@ export default function App() {
     if (!newOrder.thawaniSessionId || newOrder.paymentStatus === 'paid') {
       setCart([]);
       setAppliedCoupon(null);
-      notifyTelegramOrder(newOrder);
+      notifyOrderByEmail(newOrder);
     }
     playOrderChime();
   };
@@ -769,7 +917,7 @@ export default function App() {
       if (isVerifiedAdmin) {
         await updateOrderPaymentInCloud(order.id, 'paid', nextStatus, json.invoice);
       }
-      notifyTelegramOrder(updatedOrder);
+      notifyOrderByEmail(updatedOrder);
       return { paid: true, message: `تم تأكيد الدفع للطلب #${order.id} من ثواني بنجاح!` };
     }
 
@@ -777,6 +925,20 @@ export default function App() {
   };
 
   // Admin Handlers (persist to Firestore FIRST when signed in as verified admin so failures never masquerade as saved)
+  const invalidatePublicStoreCache = () => {
+    try {
+      localStorage.removeItem(PUBLIC_FETCHED_AT_KEY);
+    } catch {}
+  };
+
+  const markProductsSynced = () => {
+    productsSyncedRef.current = true;
+    try {
+      localStorage.setItem(PRODUCTS_SYNCED_KEY, '1');
+    } catch {}
+    invalidatePublicStoreCache();
+  };
+
   const handleUpdateSettings = async (newSettings: StoreSettings): Promise<void> => {
     const cleanSettings = { ...newSettings } as StoreSettings & { updatedAt?: unknown };
     delete cleanSettings.updatedAt;
@@ -786,13 +948,15 @@ export default function App() {
       setCloudHasStoreConfig(true);
     }
     setSettings(cleanSettings);
-    safeLocalStorageSet('case_file_settings', cleanSettings);
+    safeLocalStorageSet(SETTINGS_CACHE_KEY, cleanSettings);
+    invalidatePublicStoreCache();
   };
 
   const handleAddProduct = async (newProduct: CaseProduct): Promise<void> => {
     if (isVerifiedAdmin) {
       await saveProductToCloud(newProduct);
     }
+    markProductsSynced();
     setProducts((prev) => [newProduct, ...prev]);
   };
 
@@ -800,6 +964,7 @@ export default function App() {
     if (isVerifiedAdmin) {
       await saveProductToCloud(updatedProduct);
     }
+    markProductsSynced();
     setProducts((prev) => prev.map((p) => (p.id === updatedProduct.id ? updatedProduct : p)));
   };
 
@@ -807,6 +972,7 @@ export default function App() {
     if (isVerifiedAdmin) {
       await deleteProductFromCloud(id);
     }
+    markProductsSynced();
     setProducts((prev) => prev.filter((p) => p.id !== id));
     setCart((prev) => prev.filter((item) => item.product.id !== id));
     setWishlist((prev) => prev.filter((wId) => wId !== id));
@@ -817,6 +983,7 @@ export default function App() {
     if (isVerifiedAdmin && ids.length > 0) {
       await deleteAllProductsFromCloud(ids);
     }
+    markProductsSynced();
     setProducts([]);
     setCart([]);
     setWishlist([]);
@@ -847,17 +1014,20 @@ export default function App() {
       );
     }
     localStorage.removeItem('case_file_products');
+    localStorage.removeItem(PRODUCTS_CACHE_KEY);
+    localStorage.removeItem(PRODUCTS_SYNCED_KEY);
     localStorage.removeItem('case_file_orders');
     localStorage.removeItem('case_file_coupons');
     localStorage.removeItem('case_file_settings');
+    localStorage.removeItem(SETTINGS_CACHE_KEY);
     localStorage.removeItem('case_file_cart');
     localStorage.removeItem('case_file_expenses');
     localStorage.removeItem('case_file_reviews');
-    localStorage.removeItem('case_file_abandoned_carts');
+    localStorage.removeItem(REVIEWS_CACHE_KEY);
+    localStorage.removeItem(REVIEWS_SYNCED_KEY);
     localStorage.removeItem('case_file_customers');
     setProducts(INITIAL_PRODUCTS);
     setOrders(INITIAL_ORDERS);
-    setAbandonedCarts(INITIAL_ABANDONED_CARTS);
     setCustomers(INITIAL_CUSTOMERS);
     setCoupons(INITIAL_COUPONS);
     setSettings(INITIAL_SETTINGS);
@@ -875,8 +1045,14 @@ export default function App() {
     if (isVerifiedAdmin) {
       await publishFullStoreSnapshotToCloud(nextProducts, nextSettings, nextCoupons, nextExpenses, nextReviews);
     }
-    if (imported.settings) setSettings(nextSettings);
-    if (Array.isArray(imported.products)) setProducts(nextProducts);
+    if (imported.settings) {
+      setSettings(nextSettings);
+      invalidatePublicStoreCache();
+    }
+    if (Array.isArray(imported.products)) {
+      markProductsSynced();
+      setProducts(nextProducts);
+    }
     if (Array.isArray(imported.coupons)) setCoupons(nextCoupons);
     if (Array.isArray(imported.orders)) setOrders(imported.orders);
     if (Array.isArray(imported.expenses)) setExpenses(nextExpenses);
@@ -923,7 +1099,11 @@ export default function App() {
     const nextTracking =
       trackingNumber !== undefined ? trackingNumber.trim() : target?.trackingNumber;
     if (isVerifiedAdmin) {
-      await updateOrderStatusInCloud(orderId, newStatus, nextTracking);
+      await updateOrderStatusInCloud(orderId, newStatus, nextTracking, {
+        city: target?.customer?.city,
+        total: target?.total,
+        createdAt: target?.createdAt,
+      });
     }
     setOrders((prev) =>
       prev.map((o) =>
@@ -977,6 +1157,7 @@ export default function App() {
       await publishFullStoreSnapshotToCloud(products, settings, coupons, expenses, reviews);
       cloudHasStoreConfigRef.current = true;
       setCloudHasStoreConfig(true);
+      markProductsSynced();
       setCloudSyncNotice('تمت مزامنة ونشر كافة القضايا والشعار والإعدادات للزباين بنجاح!');
       setTimeout(() => setCloudSyncNotice(null), 4000);
     } finally {
@@ -1120,7 +1301,6 @@ export default function App() {
             reviews={reviews}
             settings={settings}
             expenses={expenses}
-            abandonedCarts={abandonedCarts}
             customers={customers}
             sallaApps={sallaApps}
             onUpdateSettings={handleUpdateSettings}
@@ -1137,9 +1317,6 @@ export default function App() {
             onUpdateReview={handleUpdateReview}
             onDeleteReview={handleDeleteReview}
             onViewInvoice={(order) => setActiveInvoiceOrder(order)}
-            onRecoverAbandonedCart={(id) => {
-              setAbandonedCarts(prev => prev.map(c => c.id === id ? { ...c, recoverySent: true } : c));
-            }}
             onToggleSallaApp={(id) => {
               setSallaApps(prev => prev.map(a => a.id === id ? { ...a, isInstalled: !a.isInstalled } : a));
             }}
@@ -1298,7 +1475,32 @@ export default function App() {
               )}
 
               {/* Products Grid */}
-              {filteredProducts.length === 0 ? (
+              {isProductsLoading && products.length === 0 ? (
+                <div className={productGridClass}>
+                  {[0, 1, 2].map((skeletonIdx) => (
+                    <div
+                      key={`product-skeleton-${skeletonIdx}`}
+                      className="rounded-xl border border-[var(--kshk-border)] bg-[var(--kshk-surface)] overflow-hidden animate-pulse"
+                    >
+                      <div className="aspect-square bg-stone-200/70" />
+                      <div className="p-4 space-y-2.5">
+                        <div className="h-4 bg-stone-200/70 rounded w-3/4" />
+                        <div className="h-3 bg-stone-200/70 rounded w-1/2" />
+                        <div className="h-9 bg-stone-200/70 rounded-lg w-full mt-3" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : cloudQuotaExceeded && products.length === 0 ? (
+                <div className="py-16 px-6 text-center space-y-3 bg-[var(--kshk-surface)] rounded-xl border border-amber-300/60">
+                  <h3 className="font-heading text-base font-bold text-[var(--kshk-fg)]">
+                    تعذر تحميل أحدث القضايا مؤقتاً
+                  </h3>
+                  <p className="text-xs text-[var(--kshk-muted)] max-w-md mx-auto leading-relaxed">
+                    وصلت قاعدة البيانات إلى الحد اليومي المجاني للقراءة. ستعود القضايا للظهور تلقائياً بعد إعادة التعيين اليومية أو ترقية الباقة.
+                  </p>
+                </div>
+              ) : filteredProducts.length === 0 ? (
                 <div className="py-16 text-center space-y-3 bg-[var(--kshk-surface)] rounded-xl border border-[var(--kshk-border)]">
                   <div className="w-12 h-12 rounded-full bg-[var(--kshk-bg)] border border-[var(--kshk-border)] flex items-center justify-center text-[var(--kshk-muted)] mx-auto">
                     <Filter className="w-5 h-5" />
@@ -1368,14 +1570,16 @@ export default function App() {
       />
 
       {/* Welcome Offer Card Modal + Right-Side Floating "اكتشف القضية" Button */}
-      <WelcomeOfferModal
-        settings={settings}
-        isPreviewDevice={isDevicePreview}
-        forceShowOffer={forcePreviewWelcome}
-        isAdminView={false}
-        isQuickEdit={false}
-        onApplyCoupon={handleApplyCoupon}
-      />
+      {(cloudHasStoreConfig || isDevicePreview || forcePreviewWelcome) && (
+        <WelcomeOfferModal
+          settings={settings}
+          isPreviewDevice={isDevicePreview}
+          forceShowOffer={forcePreviewWelcome}
+          isAdminView={false}
+          isQuickEdit={false}
+          onApplyCoupon={handleApplyCoupon}
+        />
+      )}
 
       {/* Modals & Overlays */}
       {selectedProduct && (

@@ -62,6 +62,11 @@ export interface HowToPlayStep {
   subtitle: string;
 }
 
+export interface ProductCustomSection {
+  title: string;
+  content: string;
+}
+
 export interface CaseProduct {
   id: string;
   title: string;
@@ -84,6 +89,9 @@ export interface CaseProduct {
   crimeDescription: string;
   contents: string[];
   howToPlaySteps?: HowToPlayStep[];
+  showHowToPlay?: boolean;
+  howToPlayTitle?: string;
+  customSections?: ProductCustomSection[];
   evidenceList: EvidenceItem[];
   suspects: Suspect[];
   solutionExplanation: string;
@@ -153,6 +161,7 @@ export interface Order {
   thawaniInvoiceId?: string;
   isGift?: boolean;
   giftRecipientName?: string;
+  giftRecipientPhone?: string;
   giftMessage?: string;
   giftWrapFee?: number;
   orderNotes?: string;
@@ -162,6 +171,7 @@ export interface Coupon {
   code: string;
   discountPercent?: number;
   discountAmount?: number;
+  freeShipping?: boolean;
   minPurchase: number;
   isActive: boolean;
   usageCount: number;

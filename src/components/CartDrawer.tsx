@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { 
   CartItem, 
   Coupon, 
@@ -8,12 +8,9 @@ import {
   X, 
   Trash2, 
   ShoppingBag, 
-  Tag, 
   ArrowLeft, 
   Sparkles, 
-  Check, 
-  Truck, 
-  AlertCircle
+  Truck
 } from 'lucide-react';
 import { getEffectiveProductPrice } from '../utils/productHelpers';
 import { PriceDisplay } from './OmaniRialSymbol';
@@ -27,8 +24,8 @@ interface CartDrawerProps {
   onProceedToCheckout: () => void;
   settings: StoreSettings;
   appliedCoupon: Coupon | null;
-  onApplyCoupon: (code: string) => Promise<{ success: boolean; message: string }> | { success: boolean; message: string };
-  onRemoveCoupon: () => void;
+  onApplyCoupon?: (code: string) => Promise<{ success: boolean; message: string }> | { success: boolean; message: string };
+  onRemoveCoupon?: () => void;
 }
 
 export const CartDrawer: React.FC<CartDrawerProps> = ({
@@ -39,23 +36,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   onRemoveItem,
   onProceedToCheckout,
   settings,
-  appliedCoupon,
-  onApplyCoupon,
-  onRemoveCoupon
+  appliedCoupon
 }) => {
-  const [couponInput, setCouponInput] = useState('');
-  const [couponError, setCouponError] = useState('');
-  const [couponSuccess, setCouponSuccess] = useState('');
-  const [useLoyalty, setUseLoyalty] = useState(false);
-  const [isApplyingCoupon, setIsApplyingCoupon] = useState(false);
-
   if (!isOpen) return null;
 
   // Calculations (using effective discounted prices)
   const subtotal = items.reduce((sum, item) => sum + getEffectiveProductPrice(item.product).currentPrice * item.quantity, 0);
   const totalQuantity = items.reduce((sum, item) => sum + item.quantity, 0);
   
-  // 1. Coupon discount
+  // 1. Coupon discount (applied during checkout step 2)
   let couponDiscount = 0;
   if (appliedCoupon) {
     if (appliedCoupon.discountPercent) {
@@ -86,20 +75,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     bogoDiscount = settings.bogoType === 'half_price' ? freeItemPrice * 0.5 : freeItemPrice;
   }
 
-  // 4. Loyalty points discount
-  let loyaltyDiscount = 0;
-  const availablePoints = settings.customerLoyaltyPoints || 150;
-  const pointsWorthOmr = (availablePoints / 100) * (settings.omrPer100Points || 1.0);
-  if (settings.enableLoyalty && useLoyalty && availablePoints >= (settings.minPointsToRedeem || 50)) {
-    loyaltyDiscount = Math.min(subtotal, pointsWorthOmr);
-  }
-
   // Combined discounts
-  const totalDiscount = couponDiscount + storewideDiscount + bogoDiscount + loyaltyDiscount;
+  const totalDiscount = couponDiscount + storewideDiscount + bogoDiscount;
 
   // Check if any physical items exist
   const hasPhysical = items.some(i => i.product.type === 'physical');
-  const isFreeShipping = !hasPhysical || subtotal >= settings.freeShippingThreshold;
+  const couponFreeShipping = Boolean(appliedCoupon?.freeShipping);
+  const isFreeShipping = !hasPhysical || subtotal >= settings.freeShippingThreshold || couponFreeShipping;
   const shippingFee = isFreeShipping ? 0 : settings.standardShippingFee;
 
   const vatEnabled = settings.vatEnabled !== false;
@@ -114,28 +96,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   // Progress towards free shipping
   const shippingRemaining = Math.max(0, settings.freeShippingThreshold - subtotal);
   const shippingProgress = Math.min(100, (subtotal / settings.freeShippingThreshold) * 100);
-
-  const handleApplyCoupon = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!couponInput.trim() || isApplyingCoupon) return;
-
-    setCouponError('');
-    setCouponSuccess('');
-    setIsApplyingCoupon(true);
-    try {
-      const res = await onApplyCoupon(couponInput.trim());
-      if (res.success) {
-        setCouponSuccess(res.message);
-        setCouponInput('');
-      } else {
-        setCouponError(res.message);
-      }
-    } catch {
-      setCouponError('تعذر التحقق من كود الخصم حالياً');
-    } finally {
-      setIsApplyingCoupon(false);
-    }
-  };
 
   return (
     <div className="fixed inset-0 z-50 overflow-hidden bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
@@ -292,76 +252,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </div>
               )}
 
-              {/* Loyalty Points Redemption Box */}
-              {settings.enableLoyalty && availablePoints > 0 && (
-                <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200 text-xs flex items-center justify-between shadow-xs">
-                  <div>
-                    <span className="font-bold text-amber-950 block">مكافآت المحققين (نقاط الولاء)</span>
-                    <span className="text-[11px] text-amber-800">
-                      لديك {availablePoints} نقطة (تساوي {pointsWorthOmr.toFixed(3)} ر.ع خصم)
-                    </span>
-                  </div>
-                  <label className="flex items-center gap-1.5 cursor-pointer bg-white px-2.5 py-1 rounded-lg border border-amber-300 text-[11px] font-black text-amber-900 shadow-xs">
-                    <input 
-                      type="checkbox" 
-                      checked={useLoyalty} 
-                      onChange={(e) => setUseLoyalty(e.target.checked)} 
-                      className="accent-red-800 w-3.5 h-3.5"
-                    />
-                    <span>استبدال النقاط</span>
-                  </label>
-                </div>
-              )}
-
-              {/* Coupon Applicator */}
-              <div>
-                {appliedCoupon ? (
-                  <div className="flex items-center justify-between p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
-                    <div className="flex items-center gap-2 text-emerald-800 font-bold">
-                      <Tag className="w-3.5 h-3.5" />
-                      <span>تم تطبيق كود: {appliedCoupon.code}</span>
-                      <span className="text-emerald-700">
-                        ({appliedCoupon.discountPercent ? `${appliedCoupon.discountPercent}%` : `${appliedCoupon.discountAmount} ر.ع`})
-                      </span>
-                    </div>
-                    <button
-                      onClick={onRemoveCoupon}
-                      className="text-stone-500 hover:text-red-700 text-xs underline font-medium"
-                    >
-                      إلغاء الكود
-                    </button>
-                  </div>
-                ) : (
-                  <form onSubmit={handleApplyCoupon} className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <div className="relative flex-1">
-                        <Tag className="w-3.5 h-3.5 absolute right-3 top-1/2 -translate-y-1/2 text-stone-400" />
-                        <input
-                          type="text"
-                          placeholder="كود الخصم (جرب OMAN15)"
-                          value={couponInput}
-                          onChange={(e) => setCouponInput(e.target.value)}
-                          className="w-full bg-white border border-stone-300 rounded-xl pr-9 pl-3 py-1.5 text-xs text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-red-800 uppercase"
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        disabled={isApplyingCoupon}
-                        className="px-3.5 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 disabled:opacity-60 text-stone-800 text-xs font-bold transition-colors border border-stone-300 cursor-pointer"
-                      >
-                        {isApplyingCoupon ? '...' : 'تطبيق'}
-                      </button>
-                    </div>
-                    {couponError && (
-                      <p className="text-[11px] text-red-600 flex items-center gap-1">
-                        <AlertCircle className="w-3 h-3" />
-                        <span>{couponError}</span>
-                      </p>
-                    )}
-                  </form>
-                )}
-              </div>
-
               {/* Price Breakdown */}
               <div className="space-y-1.5 text-xs text-stone-600">
                 <div className="flex justify-between">
@@ -386,12 +276,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <div className="flex justify-between text-emerald-700 font-bold">
                     <span>خصم كود القسيمة</span>
                     <span className="tabular-nums">- <PriceDisplay amount={couponDiscount} decimals={3} currencySymbol={settings.currencySymbol || 'ر.ع'} useNewSymbol={settings.useNewOmaniRialSymbol !== false} symbolClassName="w-3.5 h-3.5 text-emerald-700" /></span>
-                  </div>
-                )}
-                {loyaltyDiscount > 0 && (
-                  <div className="flex justify-between text-amber-800 font-bold">
-                    <span>خصم استبدال نقاط الولاء</span>
-                    <span className="tabular-nums">- <PriceDisplay amount={loyaltyDiscount} decimals={3} currencySymbol={settings.currencySymbol || 'ر.ع'} useNewSymbol={settings.useNewOmaniRialSymbol !== false} symbolClassName="w-3.5 h-3.5 text-amber-800" /></span>
                   </div>
                 )}
                 <div className="flex justify-between">

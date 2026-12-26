@@ -3,7 +3,6 @@ import express from 'express';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { handler as telegramHandler } from './netlify/functions/telegram-notify.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -690,34 +689,6 @@ async function startServer() {
     res.status(200).json({ received: true, eventType });
   });
 
-  app.get('/api/telegram/status', async (req, res) => {
-    try {
-      const result = await telegramHandler({
-        httpMethod: 'GET',
-        path: req.path,
-        headers: req.headers,
-        body: null,
-      });
-      res.status(result.statusCode || 200).set(result.headers || {}).send(result.body);
-    } catch {
-      res.status(500).json({ error: 'TELEGRAM_STATUS_ERROR' });
-    }
-  });
-
-  app.post('/api/telegram/notify', async (req, res) => {
-    try {
-      const result = await telegramHandler({
-        httpMethod: 'POST',
-        path: req.path,
-        headers: req.headers,
-        body: JSON.stringify(req.body ?? {}),
-      });
-      res.status(result.statusCode || 200).set(result.headers || {}).send(result.body);
-    } catch {
-      res.status(500).json({ error: 'TELEGRAM_NOTIFY_ERROR' });
-    }
-  });
-
   const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV !== 'production') {
@@ -734,13 +705,34 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use('/assets', express.static(path.join(distDir, 'assets'), { maxAge: '7d', immutable: true }));
-    app.use(express.static(distDir, { maxAge: '1h' }));
+    app.use(
+      express.static(distDir, {
+        index: false,
+        maxAge: '1h',
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (
+            base === 'index.html' ||
+            base === 'sw.js' ||
+            base === 'registerSW.js' ||
+            base === 'manifest.webmanifest' ||
+            base.endsWith('.html')
+          ) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          }
+        },
+      })
+    );
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api/')) {
         next();
         return;
       }
-      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

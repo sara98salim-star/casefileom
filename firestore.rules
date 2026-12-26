@@ -145,7 +145,8 @@ service cloud.firestore {
         'barcode', 'relatedProductIds', 'discountEnabled', 'discountType',
         'discountValue', 'discountStartDate', 'discountEndDate',
         'minPurchaseQty', 'maxPurchaseQty', 'productBadge', 'customBadgeLabel', 'isHidden',
-        'digitalDeliveryUrl', 'digitalFileName', 'howToPlaySteps', 'categoryIds',
+        'digitalDeliveryUrl', 'digitalFileName', 'howToPlaySteps',
+        'showHowToPlay', 'howToPlayTitle', 'customSections', 'categoryIds',
         'updatedAt'
       ]) &&
       data.id == productId &&
@@ -190,6 +191,9 @@ service cloud.firestore {
       isOptionalString(data, 'digitalDeliveryUrl', 1000) &&
       isOptionalString(data, 'digitalFileName', 300) &&
       (!('howToPlaySteps' in data) || (data.howToPlaySteps is list && data.howToPlaySteps.size() <= 10 && (data.howToPlaySteps.size() == 0 || data.howToPlaySteps[0] is map))) &&
+      (!('showHowToPlay' in data) || data.showHowToPlay is bool) &&
+      isOptionalString(data, 'howToPlayTitle', 160) &&
+      (!('customSections' in data) || (data.customSections is list && data.customSections.size() <= 10 && (data.customSections.size() == 0 || data.customSections[0] is map))) &&
       (!('categoryIds' in data) || (data.categoryIds is list && data.categoryIds.size() <= 20 && (data.categoryIds.size() == 0 || data.categoryIds[0] is string))) &&
       data.updatedAt == request.time;
     }
@@ -219,7 +223,7 @@ service cloud.firestore {
         'subtotal', 'discount', 'shippingCost', 'vat', 'total',
         'paymentMethod', 'paymentStatus', 'status',
         'trackingNumber', 'bankReferenceNumber', 'thawaniSessionId', 'thawaniInvoiceId', 'digitalDownloadTokens',
-        'isGift', 'giftRecipientName', 'giftMessage', 'giftWrapFee', 'orderNotes'
+        'isGift', 'giftRecipientName', 'giftRecipientPhone', 'giftMessage', 'giftWrapFee', 'orderNotes'
       ]) &&
       data.id == orderId &&
       isNonEmptyString(data.createdAt, 40) &&
@@ -242,6 +246,7 @@ service cloud.firestore {
       (!('digitalDownloadTokens' in data) || (data.digitalDownloadTokens is list && data.digitalDownloadTokens.size() <= 50)) &&
       (!('isGift' in data) || data.isGift is bool) &&
       isOptionalString(data, 'giftRecipientName', 240) &&
+      isOptionalString(data, 'giftRecipientPhone', 40) &&
       isOptionalString(data, 'giftMessage', 1000) &&
       isOptionalString(data, 'orderNotes', 1000) &&
       (!('giftWrapFee' in data) || (data.giftWrapFee is number && data.giftWrapFee >= 0));
@@ -258,7 +263,7 @@ service cloud.firestore {
         'subtotal', 'discount', 'shippingCost', 'vat', 'total',
         'paymentMethod', 'paymentStatus', 'status',
         'trackingNumber', 'bankReferenceNumber', 'thawaniSessionId', 'thawaniInvoiceId', 'digitalDownloadTokens',
-        'isGift', 'giftRecipientName', 'giftMessage', 'giftWrapFee', 'orderNotes'
+        'isGift', 'giftRecipientName', 'giftRecipientPhone', 'giftMessage', 'giftWrapFee', 'orderNotes'
       ]) &&
       data.id == existing().id &&
       data.createdAt == existing().createdAt &&
@@ -279,7 +284,7 @@ service cloud.firestore {
       return data.keys().hasAll(['orderId', 'status', 'city', 'total', 'createdAt', 'submittedAt']) &&
         data.keys().hasOnly(['orderId', 'status', 'city', 'total', 'trackingNumber', 'createdAt', 'submittedAt', 'updatedAt']) &&
         data.orderId == orderId &&
-        data.status in ['new', 'processing'] &&
+        (data.status in ['new', 'processing'] || (isAdmin() && data.status in ['new', 'processing', 'shipped', 'delivered', 'cancelled'])) &&
         isNonEmptyString(data.city, 160) &&
         data.total is number && data.total > 0 &&
         isOptionalString(data, 'trackingNumber', 120) &&
@@ -300,11 +305,12 @@ service cloud.firestore {
     // 7. Coupon Validation Blueprint
     function isValidCoupon(data, couponId) {
       return data.keys().hasAll(['code', 'minPurchase', 'isActive', 'usageCount', 'expiryDate']) &&
-        data.keys().hasOnly(['code', 'discountPercent', 'discountAmount', 'minPurchase', 'isActive', 'usageCount', 'expiryDate']) &&
+        data.keys().hasOnly(['code', 'discountPercent', 'discountAmount', 'freeShipping', 'minPurchase', 'isActive', 'usageCount', 'expiryDate']) &&
         data.code == couponId &&
         isNonEmptyString(data.code, 40) &&
         (!('discountPercent' in data) || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100)) &&
         (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0)) &&
+        (!('freeShipping' in data) || data.freeShipping is bool) &&
         data.minPurchase is number && data.minPurchase >= 0 &&
         data.isActive is bool &&
         data.usageCount is int && data.usageCount >= 0 &&

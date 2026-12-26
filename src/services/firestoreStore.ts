@@ -602,6 +602,12 @@ function serializeProduct(product: CaseProduct): Record<string, unknown> {
   if (typeof product.digitalFileName === 'string' && product.digitalFileName.trim()) {
     payload.digitalFileName = truncateUtf8(product.digitalFileName.trim(), 300);
   }
+  if (typeof product.showHowToPlay === 'boolean') {
+    payload.showHowToPlay = product.showHowToPlay;
+  }
+  if (typeof product.howToPlayTitle === 'string' && product.howToPlayTitle.trim()) {
+    payload.howToPlayTitle = truncateUtf8(product.howToPlayTitle.trim(), 160);
+  }
   if (Array.isArray(product.howToPlaySteps)) {
     payload.howToPlaySteps = stripNullishDeep(
       product.howToPlaySteps
@@ -610,6 +616,17 @@ function serializeProduct(product: CaseProduct): Record<string, unknown> {
         .map((s) => ({
           title: truncateUtf8(s.title, 200),
           subtitle: truncateUtf8(s.subtitle || '', 400),
+        }))
+    );
+  }
+  if (Array.isArray(product.customSections)) {
+    payload.customSections = stripNullishDeep(
+      product.customSections
+        .filter((sec) => sec && typeof sec.title === 'string' && sec.title.trim())
+        .slice(0, 10)
+        .map((sec) => ({
+          title: truncateUtf8(sec.title.trim(), 160),
+          content: truncateUtf8(sec.content || '', 6000),
         }))
     );
   }
@@ -787,6 +804,9 @@ export async function createOrderInCloud(order: Order): Promise<void> {
     if (order.giftRecipientName && order.giftRecipientName.trim()) {
       orderPayload.giftRecipientName = truncateUtf8(order.giftRecipientName.trim(), 240);
     }
+    if (order.giftRecipientPhone && order.giftRecipientPhone.trim()) {
+      orderPayload.giftRecipientPhone = truncateUtf8(order.giftRecipientPhone.trim(), 40);
+    }
     if (order.giftMessage && order.giftMessage.trim()) {
       orderPayload.giftMessage = truncateUtf8(order.giftMessage.trim(), 1000);
     }
@@ -821,30 +841,52 @@ export async function createOrderInCloud(order: Order): Promise<void> {
 export async function updateOrderStatusInCloud(
   orderId: string,
   newStatus: OrderStatus,
-  trackingNumber?: string
+  trackingNumber?: string,
+  fallbackMeta?: { city?: string; total?: number; createdAt?: string }
 ): Promise<void> {
   const path = `orders/${orderId}`;
   try {
-    const batch = writeBatch(db);
-    const orderRef = doc(db, 'orders', orderId);
-    const trackingRef = doc(db, 'orderTracking', orderId);
+    await runWithAdminTokenRetry(async () => {
+      const orderRef = doc(db, 'orders', orderId);
+      const trackingRef = doc(db, 'orderTracking', orderId);
+      const trackingSnap = await getDoc(trackingRef);
 
-    const orderUpdate: Record<string, unknown> = {
-      status: newStatus,
-      updatedAt: serverTimestamp(),
-    };
-    const trackingUpdate: Record<string, unknown> = {
-      status: newStatus,
-      updatedAt: serverTimestamp(),
-    };
-    if (trackingNumber) {
-      orderUpdate.trackingNumber = trackingNumber.slice(0, 100);
-      trackingUpdate.trackingNumber = trackingNumber.slice(0, 100);
-    }
+      const batch = writeBatch(db);
+      const orderUpdate: Record<string, unknown> = {
+        status: newStatus,
+        updatedAt: serverTimestamp(),
+      };
+      if (trackingNumber) {
+        orderUpdate.trackingNumber = trackingNumber.slice(0, 100);
+      }
+      batch.update(orderRef, orderUpdate);
 
-    batch.update(orderRef, orderUpdate);
-    batch.update(trackingRef, trackingUpdate);
-    await batch.commit();
+      if (trackingSnap.exists()) {
+        const trackingUpdate: Record<string, unknown> = {
+          status: newStatus,
+          updatedAt: serverTimestamp(),
+        };
+        if (trackingNumber) {
+          trackingUpdate.trackingNumber = trackingNumber.slice(0, 100);
+        }
+        batch.update(trackingRef, trackingUpdate);
+      } else {
+        const trackingPayload: Record<string, unknown> = {
+          orderId,
+          status: newStatus,
+          city: truncateUtf8(fallbackMeta?.city || 'مسقط', 160) || 'مسقط',
+          total: Math.max(0.001, Number(fallbackMeta?.total) || 0.001),
+          createdAt: truncateUtf8(fallbackMeta?.createdAt || new Date().toISOString().slice(0, 16), 40),
+          submittedAt: serverTimestamp(),
+        };
+        if (trackingNumber) {
+          trackingPayload.trackingNumber = trackingNumber.slice(0, 100);
+        }
+        batch.set(trackingRef, trackingPayload);
+      }
+
+      await batch.commit();
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -858,29 +900,32 @@ export async function updateOrderPaymentInCloud(
 ): Promise<void> {
   const path = `orders/${orderId}`;
   try {
-    const batch = writeBatch(db);
-    const orderRef = doc(db, 'orders', orderId);
-    const trackingRef = doc(db, 'orderTracking', orderId);
+    await runWithAdminTokenRetry(async () => {
+      const orderRef = doc(db, 'orders', orderId);
+      const trackingRef = doc(db, 'orderTracking', orderId);
+      const trackingSnap = newStatus ? await getDoc(trackingRef) : null;
 
-    const orderUpdate: Record<string, unknown> = {
-      paymentStatus,
-      updatedAt: serverTimestamp(),
-    };
-    if (newStatus) {
-      orderUpdate.status = newStatus;
-    }
-    if (thawaniInvoiceId) {
-      orderUpdate.thawaniInvoiceId = thawaniInvoiceId.slice(0, 100);
-    }
-
-    batch.update(orderRef, orderUpdate);
-    if (newStatus) {
-      batch.update(trackingRef, {
-        status: newStatus,
+      const batch = writeBatch(db);
+      const orderUpdate: Record<string, unknown> = {
+        paymentStatus,
         updatedAt: serverTimestamp(),
-      });
-    }
-    await batch.commit();
+      };
+      if (newStatus) {
+        orderUpdate.status = newStatus;
+      }
+      if (thawaniInvoiceId) {
+        orderUpdate.thawaniInvoiceId = thawaniInvoiceId.slice(0, 100);
+      }
+
+      batch.update(orderRef, orderUpdate);
+      if (newStatus && trackingSnap?.exists()) {
+        batch.update(trackingRef, {
+          status: newStatus,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -941,11 +986,14 @@ export async function saveCouponToCloud(coupon: Coupon): Promise<void> {
       usageCount: Math.max(0, Math.round(Number(coupon.usageCount) || 0)),
       expiryDate: String(coupon.expiryDate || '2026-12-31').slice(0, 32),
     };
-    if (typeof coupon.discountPercent === 'number' && Number.isFinite(coupon.discountPercent)) {
+    if (typeof coupon.discountPercent === 'number' && Number.isFinite(coupon.discountPercent) && coupon.discountPercent > 0) {
       payload.discountPercent = Math.min(100, Math.max(0, coupon.discountPercent));
     }
-    if (typeof coupon.discountAmount === 'number' && Number.isFinite(coupon.discountAmount)) {
+    if (typeof coupon.discountAmount === 'number' && Number.isFinite(coupon.discountAmount) && coupon.discountAmount > 0) {
       payload.discountAmount = Math.max(0, coupon.discountAmount);
+    }
+    if (typeof coupon.freeShipping === 'boolean') {
+      payload.freeShipping = coupon.freeShipping;
     }
     await runWithAdminTokenRetry(async () => {
       await setDoc(doc(db, 'coupons', code), payload);

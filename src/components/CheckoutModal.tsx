@@ -145,26 +145,22 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const fallbackCarrierId = availableShippingOptions[0]?.id || 'zone-oman';
   const [shippingPartner, setShippingPartner] = useState<string>(fallbackCarrierId);
 
-  // Gift options state
+  // Gift options & loyalty state
   const [isGift, setIsGift] = useState(false);
   const [giftWrapSelected, setGiftWrapSelected] = useState(false);
   const [giftRecipientName, setGiftRecipientName] = useState('');
+  const [giftRecipientPhone, setGiftRecipientPhone] = useState('');
   const [giftMessage, setGiftMessage] = useState('');
+  const [useLoyalty, setUseLoyalty] = useState(false);
   
   // Payment method state
   const [paymentMethod, setPaymentMethod] = useState<'bank_transfer' | 'thawani' | 'omannet' | 'applepay' | 'card' | 'cod'>(() => {
     if (settings.enableApplePay !== false) return 'applepay';
-    if (settings.enableCards !== false) return 'card';
     return 'bank_transfer';
   });
   const [bankReference, setBankReference] = useState('');
   const [receiptFileName, setReceiptFileName] = useState('');
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
-  const [cardHolderName, setCardHolderName] = useState('');
-  const [cardNumber, setCardNumber] = useState('');
-  const [cardExpiry, setCardExpiry] = useState('');
-  const [cardCvv, setCardCvv] = useState('');
-  const [cardFieldError, setCardFieldError] = useState<string | null>(null);
   const [copiedIban, setCopiedIban] = useState(false);
   const [copiedAccNum, setCopiedAccNum] = useState(false);
   const [copiedBankPhone, setCopiedBankPhone] = useState(false);
@@ -191,87 +187,24 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     typeof window !== 'undefined' &&
     ('ApplePaySession' in window || /iPhone|iPad|Macintosh/i.test(navigator.userAgent || ''));
 
-  const cleanCardDigits = cardNumber.replace(/\D/g, '');
-  const detectedCardBrand = cleanCardDigits.startsWith('4')
-    ? 'Visa'
-    : /^(5[1-5]|2[2-7])/.test(cleanCardDigits)
-    ? 'Mastercard'
-    : cleanCardDigits.startsWith('6') || cleanCardDigits.startsWith('9')
-    ? 'OmanNet'
-    : 'بطاقة بنكية';
-
-  const formatCardNumberInput = (raw: string) => {
-    const digits = raw.replace(/\D/g, '').slice(0, 16);
-    return digits.replace(/(.{4})/g, '$1 ').trim();
-  };
-
-  const formatCardExpiryInput = (raw: string) => {
-    const digits = raw.replace(/\D/g, '').slice(0, 4);
-    if (digits.length >= 3) {
-      return `${digits.slice(0, 2)}/${digits.slice(2)}`;
-    }
-    return digits;
-  };
-
-  const passesLuhnCheck = (digits: string): boolean => {
-    if (digits.length < 13 || digits.length > 19) return false;
-    let sum = 0;
-    let shouldDouble = false;
-    for (let i = digits.length - 1; i >= 0; i--) {
-      let digit = parseInt(digits[i], 10);
-      if (shouldDouble) {
-        digit *= 2;
-        if (digit > 9) digit -= 9;
-      }
-      sum += digit;
-      shouldDouble = !shouldDouble;
-    }
-    return sum % 10 === 0;
-  };
-
-  const validateCardFields = (): string | null => {
-    if (cardHolderName.trim().length < 3) {
-      return 'يرجى إدخال اسم حامل البطاقة كما هو مكتوب على البطاقة.';
-    }
-    if (!passesLuhnCheck(cleanCardDigits)) {
-      return 'رقم البطاقة غير صحيح. يرجى التأكد من الأرقام الـ 16 للبطاقة.';
-    }
-    const expMatch = /^(\d{2})\/(\d{2})$/.exec(cardExpiry.trim());
-    if (!expMatch) {
-      return 'يرجى إدخال تاريخ انتهاء البطاقة بصيغة شهر/سنة (مثال: 08/28).';
-    }
-    const expMonth = parseInt(expMatch[1], 10);
-    const expYear = 2000 + parseInt(expMatch[2], 10);
-    if (expMonth < 1 || expMonth > 12) {
-      return 'شهر انتهاء البطاقة غير صالح.';
-    }
-    const now = new Date();
-    if (expYear < now.getFullYear() || (expYear === now.getFullYear() && expMonth < now.getMonth() + 1)) {
-      return 'البطاقة منتهية الصلاحية. يرجى استخدام بطاقة سارية.';
-    }
-    if (!/^\d{3,4}$/.test(cardCvv.trim())) {
-      return 'يرجى إدخال رمز الأمان (CVV) المكون من 3 أو 4 أرقام خلف البطاقة.';
-    }
-    return null;
-  };
-
   useEffect(() => {
     if (!isOpen) {
       setStep('info');
       setCompletedOrder(null);
       setThawaniRedirectData(null);
       setFormError(null);
-      setCardFieldError(null);
-      setCardNumber('');
-      setCardExpiry('');
-      setCardCvv('');
-      setCardHolderName('');
       setReceiptFileName('');
       setReceiptPreviewUrl(null);
       setCustomCity('');
       setOrderNotes('');
       setCouponCodeInput('');
       setCouponFeedback(null);
+      setIsGift(false);
+      setGiftWrapSelected(false);
+      setGiftRecipientName('');
+      setGiftRecipientPhone('');
+      setGiftMessage('');
+      setUseLoyalty(false);
       return;
     }
     if (externalSuccessOrder) {
@@ -337,7 +270,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const qualifiesFreeThreshold = isOman
     ? (selectedCarrier?.freeAboveThreshold !== false && zoneFreeThreshold > 0 && subtotal >= zoneFreeThreshold)
     : (zoneFreeThreshold > 0 && subtotal >= zoneFreeThreshold);
-  const isFreeShipping = !hasPhysical || qualifiesFreeThreshold;
+  const couponFreeShipping = Boolean(appliedCoupon?.freeShipping);
+  const isFreeShipping = !hasPhysical || qualifiesFreeThreshold || couponFreeShipping;
   const shippingFee = isFreeShipping
     ? 0
     : (selectedCarrier ? selectedCarrier.fee : Number(selectedZone?.fee ?? settings.standardShippingFee ?? 2));
@@ -346,13 +280,21 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     ? Math.max(0, Number(settings.giftWrapFee ?? 1.5))
     : 0;
 
+  // Loyalty points discount
+  const availablePoints = settings.customerLoyaltyPoints || 150;
+  const pointsWorthOmr = (availablePoints / 100) * (settings.omrPer100Points || 1.0);
+  const loyaltyDiscount =
+    settings.enableLoyalty && useLoyalty && availablePoints >= (settings.minPointsToRedeem || 50)
+      ? Math.min(subtotal, pointsWorthOmr)
+      : 0;
+
   const codFee = (paymentMethod === 'cod' && settings.enableCod && isOman) ? (settings.codFee || 0) : 0;
 
   const vatEnabled = settings.vatEnabled !== false;
   const vatRate = typeof settings.vatRate === 'number' ? settings.vatRate : 0.05;
   const vatIncluded = settings.vatIncludedInPrices !== false;
 
-  const preTaxTotal = Math.max(0, subtotal - (discountAmount + bogoDiscount) + shippingFee + giftWrapFee + codFee);
+  const preTaxTotal = Math.max(0, subtotal - (discountAmount + bogoDiscount + loyaltyDiscount) + shippingFee + giftWrapFee + codFee);
   const vatAmount = vatEnabled
     ? (vatIncluded ? (preTaxTotal * vatRate) / (1 + vatRate) : preTaxTotal * vatRate)
     : 0;
@@ -392,7 +334,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const handleApplyCouponInline = async () => {
     const clean = couponCodeInput.trim();
     if (!clean) {
-      setCouponFeedback({ ok: false, text: 'أدخل كود الخصم أو بطاقة الهدية أولاً' });
+      setCouponFeedback({ ok: false, text: 'أدخل كود الخصم أولاً' });
       return;
     }
     if (!onApplyCoupon) return;
@@ -464,17 +406,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   const handleFinalPayment = async () => {
     setFormError(null);
-    setCardFieldError(null);
-
-    let safeMaskedCardTag: string | undefined;
-    if (paymentMethod === 'card') {
-      const validationErr = validateCardFields();
-      if (validationErr) {
-        setCardFieldError(validationErr);
-        return;
-      }
-      safeMaskedCardTag = `${detectedCardBrand} •••• ${cleanCardDigits.slice(-4)}`;
-    }
 
     setIsProcessing(true);
 
@@ -504,7 +435,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           quantity: i.quantity,
           price: Number(getEffectiveProductPrice(i.product).currentPrice.toFixed(3)),
           type: i.product.type,
-          ...(i.product.type === 'digital'
+          ...(i.product.type === 'digital' && paymentMethod !== 'bank_transfer'
             ? {
                 ...(i.product.digitalDeliveryUrl ? { digitalDeliveryUrl: i.product.digitalDeliveryUrl } : {}),
                 ...(i.product.digitalFileName ? { digitalFileName: i.product.digitalFileName } : {}),
@@ -513,25 +444,27 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             : {}),
         })),
         subtotal: Number(subtotal.toFixed(3)),
-        discount: Number((discountAmount + bogoDiscount).toFixed(3)),
+        discount: Number((discountAmount + bogoDiscount + loyaltyDiscount).toFixed(3)),
         shippingCost: Number(shippingFee.toFixed(3)),
         vat: Number(vatAmount.toFixed(3)),
         total: Number(total.toFixed(3)),
         paymentMethod,
         paymentStatus: 'pending',
         bankReferenceNumber:
-          paymentMethod === 'card'
-            ? safeMaskedCardTag
-            : paymentMethod === 'applepay'
+          paymentMethod === 'applepay'
             ? 'Apple Pay'
             : [bankReference.trim(), receiptFileName ? `إيصال: ${receiptFileName}` : '']
                 .filter(Boolean)
                 .join(' · ') || undefined,
         status: hasPhysical ? 'processing' : 'new',
         trackingNumber: trackingCode,
-        digitalDownloadTokens: items.filter(i => i.product.type === 'digital').map(i => `TOKEN-${i.product.id}-${Date.now()}`),
+        digitalDownloadTokens:
+          paymentMethod !== 'bank_transfer'
+            ? items.filter(i => i.product.type === 'digital').map(i => `TOKEN-${i.product.id}-${Date.now()}`)
+            : [],
         isGift,
         giftRecipientName: isGift ? (giftRecipientName.trim() || undefined) : undefined,
+        giftRecipientPhone: isGift ? (giftRecipientPhone.trim() || undefined) : undefined,
         giftMessage: isGift && settings.giftMessageEnabled !== false ? (giftMessage.trim() || undefined) : undefined,
         giftWrapFee: isGift ? Number(giftWrapFee.toFixed(3)) : 0,
         orderNotes: orderNotes.trim() || undefined
@@ -546,7 +479,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             orderId,
             paymentChannel,
             totalOmr: Number(total.toFixed(3)),
-            discountOmr: Number((discountAmount + bogoDiscount).toFixed(3)),
+            discountOmr: Number((discountAmount + bogoDiscount + loyaltyDiscount).toFixed(3)),
             shippingOmr: Number(shippingFee.toFixed(3)),
             giftWrapOmr: Number(giftWrapFee.toFixed(3)),
             customer: {
@@ -565,11 +498,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         const sessionJson = (await sessionRes.json().catch(() => null)) as
           | { sessionId?: string; checkoutUrl?: string; error?: string; message?: string }
           | null;
-
-        // Immediately clear raw sensitive card digits/CVV from client memory after submission attempt
-        setCardNumber('');
-        setCardExpiry('');
-        setCardCvv('');
 
         if (!sessionRes.ok || !sessionJson?.sessionId || !sessionJson?.checkoutUrl) {
           setFormError(
@@ -617,7 +545,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           sessionId: sessionJson.sessionId,
           order: pendingOrder,
           paymentChannel,
-          maskedCardLabel: safeMaskedCardTag,
         });
         setStep('thawani_redirect');
         return;
@@ -812,7 +739,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                         setShippingPartner(nextZone.id);
                         const nextIsOman = nextZone.id === 'zone-oman' || nextZone.countryName.includes('عُمان');
                         if (!nextIsOman && paymentMethod === 'cod') {
-                          setPaymentMethod(settings.enableBankTransfer !== false ? 'bank_transfer' : 'card');
+                          setPaymentMethod(settings.enableBankTransfer !== false ? 'bank_transfer' : 'applepay');
                         }
                       }}
                       className="w-full bg-white border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs font-bold text-stone-900 focus:outline-none focus:border-red-800"
@@ -939,124 +866,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 </div>
               )}
 
-              {/* Coupon / Gift Card & Gift Option */}
-              <div className="space-y-3 border-t border-stone-200 pt-4">
-                <h4 className="text-sm font-black text-stone-900 flex items-center gap-2">
-                  <Tag className="w-4 h-4 text-red-800" />
-                  <span>كود خصم أو بطاقة هدية أو إهداء</span>
-                </h4>
-
-                {/* Coupon / Gift Card Box */}
-                <div className="p-3.5 rounded-2xl bg-[#faf8f6] border border-stone-200 space-y-2">
-                  <label className="block text-[11px] font-bold text-stone-700">
-                    هل لديك كود خصم أو بطاقة هدية؟
-                  </label>
-                  {appliedCoupon ? (
-                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
-                      <span className="font-bold text-emerald-900">
-                        ✓ تم تفعيل الكود: <strong className="font-mono">{appliedCoupon.code}</strong>
-                        {appliedCoupon.discountPercent ? ` (${appliedCoupon.discountPercent}% خصم)` : ''}
-                      </span>
-                      {onRemoveCoupon && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onRemoveCoupon();
-                            setCouponFeedback(null);
-                          }}
-                          className="text-[11px] font-bold text-red-700 hover:underline cursor-pointer"
-                        >
-                          إزالة
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        placeholder="أدخل كود الخصم أو بطاقة الهدية..."
-                        value={couponCodeInput}
-                        onChange={(e) => setCouponCodeInput(e.target.value)}
-                        className="flex-1 bg-white border border-stone-300 rounded-xl px-3 py-2 text-xs font-mono uppercase text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-red-800"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleApplyCouponInline}
-                        disabled={isApplyingCoupon}
-                        className="px-4 py-2 rounded-xl bg-stone-900 hover:bg-black text-white font-bold text-xs transition-colors cursor-pointer disabled:opacity-50 shrink-0"
-                      >
-                        {isApplyingCoupon ? 'جاري التحقق...' : 'تطبيق'}
-                      </button>
-                    </div>
-                  )}
-                  {couponFeedback && (
-                    <p className={`text-[11px] font-bold ${couponFeedback.ok ? 'text-emerald-700' : 'text-red-700'}`}>
-                      {couponFeedback.text}
-                    </p>
-                  )}
-                </div>
-
-                {/* Gift / Dedication Card */}
-                {settings.enableGiftOptions !== false && (
-                  <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
-                    <label className="flex items-center justify-between cursor-pointer">
-                      <div className="flex items-center gap-2 text-xs font-black text-amber-950">
-                        <Gift className="w-4 h-4 text-red-800" />
-                        <span>{settings.giftSectionLabel || 'إرسال هذا الطلب كهدية / إهداء 🎁'}</span>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={isGift}
-                        onChange={(e) => setIsGift(e.target.checked)}
-                        className="accent-red-800 w-4 h-4"
-                      />
-                    </label>
-
-                    {isGift && (
-                      <div className="space-y-2.5 pt-2 border-t border-amber-200/80 text-xs">
-                        <div>
-                          <label className="block text-[11px] font-bold text-stone-700 mb-1">اسم المهدى إليه (المستلم):</label>
-                          <input
-                            type="text"
-                            placeholder="مثال: مريم بنت سالم"
-                            value={giftRecipientName}
-                            onChange={(e) => setGiftRecipientName(e.target.value)}
-                            className="w-full bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs text-stone-900 focus:outline-none focus:border-red-800"
-                          />
-                        </div>
-
-                        {settings.giftMessageEnabled !== false && (
-                          <div>
-                            <label className="block text-[11px] font-bold text-stone-700 mb-1">رسالة الإهداء:</label>
-                            <textarea
-                              rows={2}
-                              placeholder="اكتب رسالة خاصة تظهر للمهدى إليه..."
-                              value={giftMessage}
-                              onChange={(e) => setGiftMessage(e.target.value)}
-                              className="w-full bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs text-stone-900 focus:outline-none focus:border-red-800"
-                            />
-                          </div>
-                        )}
-
-                        {settings.giftWrapEnabled !== false && (
-                          <label className="flex items-center justify-between p-2.5 rounded-xl bg-white border border-amber-200 cursor-pointer">
-                            <span className="text-[11px] font-bold text-stone-800">
-                              إضافة تغليف هدايا فاخر بالشمع الأحمر (+{Number(settings.giftWrapFee ?? 1.5).toFixed(3)} {settings.currencySymbol || 'ر.ع'})
-                            </span>
-                            <input
-                              type="checkbox"
-                              checked={giftWrapSelected}
-                              onChange={(e) => setGiftWrapSelected(e.target.checked)}
-                              className="accent-red-800 w-4 h-4"
-                            />
-                          </label>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
               {/* Quick Order Total Summary */}
               <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 flex items-center justify-between text-xs">
                 <div className="space-y-0.5">
@@ -1107,6 +916,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       ✓ تم خصم {discountAmount.toFixed(3)} ر.ع ({discountLabel})
                     </span>
                   )}
+                  {loyaltyDiscount > 0 && (
+                    <span className="text-[11px] font-bold text-amber-800 block mt-0.5">
+                      ✓ تم خصم {loyaltyDiscount.toFixed(3)} ر.ع (نقاط الولاء)
+                    </span>
+                  )}
                 </div>
                 <button
                   onClick={() => setStep('info')}
@@ -1116,7 +930,160 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 </button>
               </div>
 
-              {/* 3 Clear Payment Methods Bar + Drawers */}
+              {/* Coupon, Loyalty Points & Gift Options */}
+              <div className="space-y-3">
+                {/* Coupon Code Box */}
+                <div className="p-3.5 rounded-2xl bg-[#faf8f6] border border-stone-200 space-y-2">
+                  <label className="flex items-center gap-2 text-xs font-black text-stone-900">
+                    <Tag className="w-4 h-4 text-red-800" />
+                    <span>كود الخصم</span>
+                  </label>
+                  {appliedCoupon ? (
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
+                      <span className="font-bold text-emerald-900">
+                        ✓ تم تفعيل الكود: <strong className="font-mono">{appliedCoupon.code}</strong>
+                        {(() => {
+                          const parts: string[] = [];
+                          if (appliedCoupon.discountPercent) parts.push(`${appliedCoupon.discountPercent}% خصم`);
+                          else if (appliedCoupon.discountAmount) parts.push(`${appliedCoupon.discountAmount.toFixed(3)} ${settings.currencySymbol || 'ر.ع'} خصم`);
+                          if (appliedCoupon.freeShipping) parts.push('توصيل مجاني');
+                          return parts.length > 0 ? ` (${parts.join(' + ')})` : '';
+                        })()}
+                      </span>
+                      {onRemoveCoupon && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onRemoveCoupon();
+                            setCouponFeedback(null);
+                          }}
+                          className="text-[11px] font-bold text-red-700 hover:underline cursor-pointer"
+                        >
+                          إزالة
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="أدخل كود الخصم..."
+                        value={couponCodeInput}
+                        onChange={(e) => setCouponCodeInput(e.target.value)}
+                        className="flex-1 bg-white border border-stone-300 rounded-xl px-3 py-2 text-xs font-mono uppercase text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-red-800"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyCouponInline}
+                        disabled={isApplyingCoupon}
+                        className="px-4 py-2 rounded-xl bg-stone-900 hover:bg-black text-white font-bold text-xs transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                      >
+                        {isApplyingCoupon ? 'جاري التحقق...' : 'تطبيق'}
+                      </button>
+                    </div>
+                  )}
+                  {couponFeedback && (
+                    <p className={`text-[11px] font-bold ${couponFeedback.ok ? 'text-emerald-700' : 'text-red-700'}`}>
+                      {couponFeedback.text}
+                    </p>
+                  )}
+                </div>
+
+                {/* Loyalty Points Redemption Box */}
+                {settings.enableLoyalty && availablePoints > 0 && (
+                  <div className="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs flex items-center justify-between gap-3">
+                    <div>
+                      <span className="font-black text-amber-950 block">نقاط الولاء</span>
+                      <span className="text-[11px] text-amber-800">
+                        لديك {availablePoints} نقطة (تساوي {pointsWorthOmr.toFixed(3)} {settings.currencySymbol || 'ر.ع'} خصم)
+                      </span>
+                    </div>
+                    <label className="flex items-center gap-1.5 cursor-pointer bg-white px-3 py-1.5 rounded-xl border border-amber-300 text-[11px] font-black text-amber-900 shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={useLoyalty}
+                        onChange={(e) => setUseLoyalty(e.target.checked)}
+                        className="accent-red-800 w-3.5 h-3.5"
+                      />
+                      <span>استبدال النقاط</span>
+                    </label>
+                  </div>
+                )}
+
+                {/* Gift Option Box */}
+                {settings.enableGiftOptions !== false && (
+                  <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <div className="flex items-center gap-2 text-xs font-black text-amber-950">
+                        <Gift className="w-4 h-4 text-red-800" />
+                        <span>{settings.giftSectionLabel || 'إرسال هذا الطلب كهدية'}</span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={isGift}
+                        onChange={(e) => setIsGift(e.target.checked)}
+                        className="accent-red-800 w-4 h-4"
+                      />
+                    </label>
+
+                    {isGift && (
+                      <div className="space-y-2.5 pt-2 border-t border-amber-200/80 text-xs">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-bold text-stone-700 mb-1">اسم المهدى إليه:</label>
+                            <input
+                              type="text"
+                              placeholder="مثال: مريم بنت سالم"
+                              value={giftRecipientName}
+                              onChange={(e) => setGiftRecipientName(e.target.value)}
+                              className="w-full bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs text-stone-900 focus:outline-none focus:border-red-800"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-stone-700 mb-1">رقم المهدى إليه:</label>
+                            <input
+                              type="tel"
+                              placeholder="9XXXXXXX"
+                              value={giftRecipientPhone}
+                              onChange={(e) => setGiftRecipientPhone(e.target.value)}
+                              className="w-full bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs text-stone-900 font-mono text-right focus:outline-none focus:border-red-800"
+                            />
+                          </div>
+                        </div>
+
+                        {settings.giftMessageEnabled !== false && (
+                          <div>
+                            <label className="block text-[11px] font-bold text-stone-700 mb-1">رسالة الإهداء:</label>
+                            <textarea
+                              rows={2}
+                              placeholder="اكتب رسالة خاصة تظهر للمهدى إليه..."
+                              value={giftMessage}
+                              onChange={(e) => setGiftMessage(e.target.value)}
+                              className="w-full bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs text-stone-900 focus:outline-none focus:border-red-800"
+                            />
+                          </div>
+                        )}
+
+                        {settings.giftWrapEnabled !== false && (
+                          <label className="flex items-center justify-between p-2.5 rounded-xl bg-white border border-amber-200 cursor-pointer">
+                            <span className="text-[11px] font-bold text-stone-800">
+                              إضافة تغليف فاخر (+{Number(settings.giftWrapFee ?? 1.5).toFixed(3)} {settings.currencySymbol || 'ر.ع'})
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={giftWrapSelected}
+                              onChange={(e) => setGiftWrapSelected(e.target.checked)}
+                              className="accent-red-800 w-4 h-4"
+                            />
+                          </label>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Payment Methods Bar + Drawers */}
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="block text-xs font-black text-stone-900">
@@ -1131,20 +1098,19 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       }`}
                     >
                       {thawaniStatus.configured
-                        ? '✓ متاح: أبل باي، فيزا، أو التحويل البنكي'
+                        ? '✓ متاح: أبل باي أو التحويل البنكي'
                         : '✓ الدفع بالتحويل البنكي متاح مباشرة'}
                     </span>
                   )}
                 </div>
 
-                {/* Quick 3-Tab Switcher (Apple Pay / Visa / Bank Transfer) */}
-                <div className="grid grid-cols-3 gap-2 p-1.5 rounded-2xl bg-stone-100 border border-stone-200">
+                {/* Quick 2-Tab Switcher (Apple Pay / Bank Transfer) */}
+                <div className={`grid ${settings.enableApplePay !== false ? 'grid-cols-2' : 'grid-cols-1'} gap-2 p-1.5 rounded-2xl bg-stone-100 border border-stone-200`}>
                   {settings.enableApplePay !== false && (
                     <button
                       type="button"
                       onClick={() => {
                         setPaymentMethod('applepay');
-                        setCardFieldError(null);
                         setFormError(null);
                       }}
                       className={`py-2.5 px-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
@@ -1157,28 +1123,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       <span className="hidden sm:inline">أبل باي</span>
                     </button>
                   )}
-                  {settings.enableCards !== false && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPaymentMethod('card');
-                        setFormError(null);
-                      }}
-                      className={`py-2.5 px-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                        paymentMethod === 'card'
-                          ? 'bg-red-800 text-white shadow-sm'
-                          : 'bg-white text-stone-700 hover:bg-stone-50'
-                      }`}
-                    >
-                      <CreditCard className="w-3.5 h-3.5" />
-                      <span>فيزا / بطاقة</span>
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => {
                       setPaymentMethod('bank_transfer');
-                      setCardFieldError(null);
                       setFormError(null);
                     }}
                     className={`py-2.5 px-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
@@ -1198,7 +1146,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     <div
                       onClick={() => {
                         setPaymentMethod('applepay');
-                        setCardFieldError(null);
                         setFormError(null);
                       }}
                       className={`p-4 rounded-2xl border cursor-pointer flex items-center justify-between transition-all ${
@@ -1228,240 +1175,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                          Pay
                       </span>
                     </div>
-
-                    {paymentMethod === 'applepay' && (
-                      <div className="p-4 rounded-2xl bg-stone-950 text-white border border-stone-800 space-y-3 animate-in fade-in">
-                        <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-                          <div className="flex items-center gap-2">
-                            <span className="px-2.5 py-1 rounded-md bg-white text-black font-black text-xs"> Pay</span>
-                            <span className="text-xs font-bold text-stone-200">محفظة Apple السريعة</span>
-                          </div>
-                          <span className="text-xs font-mono font-bold text-emerald-400">
-                            {total.toFixed(3)} {settings.currencySymbol || 'ر.ع'}
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-stone-300">
-                          <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                            <span className="text-stone-400 block text-[10px]">حساب المتجر المستلم للمبلغ:</span>
-                            <strong className="text-white font-bold">{settings.storeName} · {settings.bankName}</strong>
-                          </div>
-                          <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                            <span className="text-stone-400 block text-[10px]">توافق المتصفح:</span>
-                            <strong className="text-white font-bold">
-                              {isApplePayDeviceSupported ? 'يدعم محفظة Apple Pay ✓' : 'يعمل عبر صفحة الدفع على Safari / iOS'}
-                            </strong>
-                          </div>
-                        </div>
-
-                        {thawaniStatus?.configured ? (
-                          <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-[11px] text-emerald-200 leading-relaxed">
-                            ✓ عند الضغط على زر <strong>الدفع عبر  Pay</strong> بالأسفل، ستُفتح نافذة Apple Pay مباشرة لخصم المبلغ وتوريده لحساب المتجر تلقائياً.
-                          </div>
-                        ) : (
-                          <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/30 text-[11px] text-amber-100 space-y-2 leading-relaxed">
-                            <div>
-                              ⚠️ الدفع عبر <strong>Apple Pay</strong> يتطلب ربط مفاتيح بوابة الدفع في إعدادات الخادم (Secrets) ليتم الخصم الفوري لحسابك.
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setPaymentMethod('bank_transfer')}
-                              className="px-3 py-1.5 rounded-lg bg-white text-stone-900 hover:bg-stone-100 font-bold text-[11px] cursor-pointer"
-                            >
-                              التحويل لحساب {settings.bankName} الآن ←
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
                   </div>
                 )}
 
-                {/* 2. Visa / Mastercard / Bank Card (Dedicated Card Entry Drawer) */}
-                {settings.enableCards !== false && (
-                  <div className="space-y-2">
-                    <div
-                      onClick={() => {
-                        setPaymentMethod('card');
-                        setFormError(null);
-                      }}
-                      className={`p-4 rounded-2xl border cursor-pointer flex items-center justify-between transition-all ${
-                        paymentMethod === 'card'
-                          ? 'bg-red-50 border-red-800 text-stone-900 shadow-xs'
-                          : 'bg-white border-stone-200 text-stone-700 hover:border-stone-300'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="w-4 h-4 rounded-full border-2 border-stone-400 flex items-center justify-center">
-                          {paymentMethod === 'card' && <div className="w-2 h-2 rounded-full bg-red-800" />}
-                        </div>
-                        <div>
-                          <div className="font-bold text-xs sm:text-sm text-stone-900">فيزا / بطاقة البنك (Visa / Mastercard)</div>
-                          <div className="text-[11px] text-stone-500">أدخل رقم بطاقتك وتاريخ الانتهاء ورمز CVV للخصم المباشر</div>
-                        </div>
-                      </div>
-                      <span className="px-2.5 py-1 rounded-lg bg-stone-100 text-stone-800 text-[10px] font-bold border border-stone-300">
-                        Visa / بطاقة
-                      </span>
-                    </div>
-
-                    {paymentMethod === 'card' && (
-                      <div className="p-4 sm:p-5 rounded-2xl bg-white border-2 border-red-800/25 space-y-4 animate-in fade-in shadow-xs">
-                        {/* Live Interactive Visual Bank Card Preview */}
-                        <div className="p-4 rounded-2xl bg-linear-to-br from-[#0B1220] via-[#1b2436] to-[#831100] text-white space-y-4 shadow-md">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10px] font-semibold text-white/75">الدفع الآمن بالبطاقة البنكية</span>
-                            <span className="px-2.5 py-0.5 rounded bg-white/15 border border-white/20 text-[11px] font-mono font-black tracking-wider">
-                              {detectedCardBrand}
-                            </span>
-                          </div>
-                          <div className="font-mono text-base sm:text-lg font-bold tracking-widest text-white" dir="ltr">
-                            {cleanCardDigits.length > 0
-                              ? formatCardNumberInput(cleanCardDigits.padEnd(16, '•')).slice(0, 19)
-                              : '•••• •••• •••• ••••'}
-                          </div>
-                          <div className="flex items-center justify-between text-[11px]">
-                            <div>
-                              <span className="text-white/60 text-[9px] block">حامل البطاقة</span>
-                              <span className="font-bold uppercase tracking-wide">
-                                {cardHolderName.trim() || 'CARDHOLDER NAME'}
-                              </span>
-                            </div>
-                            <div className="text-left" dir="ltr">
-                              <span className="text-white/60 text-[9px] block">EXP</span>
-                              <span className="font-mono font-bold">{cardExpiry || 'MM/YY'}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Card Details Input Fields */}
-                        <div className="space-y-3 text-xs">
-                          <div>
-                            <label className="block text-[11px] font-bold text-stone-700 mb-1">
-                              اسم حامل البطاقة (كما يظهر على البطاقة) *
-                            </label>
-                            <input
-                              type="text"
-                              autoComplete="cc-name"
-                              placeholder="مثال: SARA SALIM"
-                              value={cardHolderName}
-                              onChange={(e) => {
-                                setCardHolderName(e.target.value);
-                                setCardFieldError(null);
-                              }}
-                              className="w-full bg-white border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-red-800"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-stone-700 mb-1 flex items-center justify-between">
-                              <span>رقم البطاقة (16 رقماً) *</span>
-                              <span className="text-[10px] font-mono text-red-800 font-bold">{detectedCardBrand}</span>
-                            </label>
-                            <div className="relative">
-                              <CreditCard className="w-4 h-4 text-stone-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                autoComplete="cc-number"
-                                maxLength={19}
-                                dir="ltr"
-                                placeholder="4532 0190 4812 4242"
-                                value={cardNumber}
-                                onChange={(e) => {
-                                  setCardNumber(formatCardNumberInput(e.target.value));
-                                  setCardFieldError(null);
-                                }}
-                                className="w-full bg-white border border-stone-300 rounded-xl pr-10 pl-3.5 py-2.5 text-xs font-mono font-bold text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-red-800 text-left tracking-wider"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-3">
-                            <div>
-                              <label className="block text-[11px] font-bold text-stone-700 mb-1">
-                                تاريخ الانتهاء (MM/YY) *
-                              </label>
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                autoComplete="cc-exp"
-                                maxLength={5}
-                                dir="ltr"
-                                placeholder="08/28"
-                                value={cardExpiry}
-                                onChange={(e) => {
-                                  setCardExpiry(formatCardExpiryInput(e.target.value));
-                                  setCardFieldError(null);
-                                }}
-                                className="w-full bg-white border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-red-800 text-center"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-bold text-stone-700 mb-1">
-                                رمز الأمان (CVV) *
-                              </label>
-                              <input
-                                type="password"
-                                inputMode="numeric"
-                                autoComplete="cc-csc"
-                                maxLength={4}
-                                dir="ltr"
-                                placeholder="•••"
-                                value={cardCvv}
-                                onChange={(e) => {
-                                  setCardCvv(e.target.value.replace(/\D/g, '').slice(0, 4));
-                                  setCardFieldError(null);
-                                }}
-                                className="w-full bg-white border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-red-800 text-center"
-                              />
-                            </div>
-                          </div>
-                        </div>
-
-                        {cardFieldError && (
-                          <div className="p-2.5 rounded-xl bg-red-50 border border-red-300 text-red-900 text-[11px] font-bold">
-                            {cardFieldError}
-                          </div>
-                        )}
-
-                        <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 text-[11px] text-stone-700 flex items-center justify-between gap-2">
-                          <span>توريد المبلغ المخصوم إلى حساب التاجر:</span>
-                          <strong className="text-stone-900">{settings.bankName}</strong>
-                        </div>
-
-                        {thawaniStatus?.configured ? (
-                          <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 leading-relaxed">
-                            🔒 اتصال مشفر 3D Secure: سيتم خصم <strong>{total.toFixed(3)} ر.ع</strong> وتوريده لحساب المتجر عبر بوابة {thawaniStatus.provider === 'kushkpay' ? 'كشك باي' : 'ثواني'} (لا يتم حفظ رقم بطاقتك أو CVV في المتجر).
-                          </div>
-                        ) : (
-                          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 space-y-2 leading-relaxed">
-                            <div>
-                              ⚠️ للخصم الفعلي التلقائي من بطاقة الفيزا وإيداع المبلغ مباشرة في حسابك البنكي، يلزم ربط مفاتيح بوابة الدفع (ثواني / كشك باي) في إعدادات الخادم (Secrets). يمكنك حالياً إتمام الطلب بالتحويل البنكي المباشر.
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPaymentMethod('bank_transfer');
-                                setCardFieldError(null);
-                              }}
-                              className="px-3 py-1.5 rounded-lg bg-red-800 hover:bg-red-900 text-white font-bold text-[11px] cursor-pointer"
-                            >
-                              الانتقال للتحويل البنكي المباشر ←
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* 3. Bank Transfer (Rich Bank Muscat Card + Account/Name/Phone + Receipt Upload & Business WhatsApp) */}
+                {/* 2. Bank Transfer (Rich Bank Muscat Card + Account/Name/Phone + Receipt Upload & Business WhatsApp) */}
                 <div className="space-y-2">
                   <div
                     onClick={() => {
                       setPaymentMethod('bank_transfer');
-                      setCardFieldError(null);
                       setFormError(null);
                     }}
                     className={`p-4 rounded-2xl border cursor-pointer flex items-center justify-between transition-all ${
@@ -1475,16 +1196,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                         {paymentMethod === 'bank_transfer' && <div className="w-2 h-2 rounded-full bg-amber-700" />}
                       </div>
                       <div>
-                        <div className="font-bold text-xs sm:text-sm text-stone-900 flex items-center gap-1.5">
-                          <span>التحويل البنكي ({settings.bankName})</span>
-                          <span className="text-[10px] bg-red-800 text-white px-2 py-0.5 rounded-full font-bold">إرسال الإيصال</span>
+                        <div className="font-bold text-xs sm:text-sm text-stone-900">
+                          التحويل البنكي ({settings.bankName})
                         </div>
                         <div className="text-[11px] text-stone-500">تظهر بطاقة حساب المتجر (رقم الحساب، الاسم، ورقم الهاتف) لإرسال الإيصال</div>
                       </div>
                     </div>
-                    <span className="px-2.5 py-1 rounded-lg bg-red-100 text-red-900 text-[10px] font-mono font-bold border border-red-200">
-                      تحويل بنكي
-                    </span>
                   </div>
 
                   {/* Bank Transfer Account Card + Receipt Drawer */}
@@ -1716,16 +1433,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     <span>جاري معالجة الدفع...</span>
                   ) : paymentMethod === 'bank_transfer' ? (
                     <span>تأكيد الطلب والمتابعة لإرسال الإيصال ({total.toFixed(3)} ر.ع)</span>
-                  ) : paymentMethod === 'applepay' ? (
+                  ) : (
                     <>
                       <span className="font-mono"> Pay</span>
                       <span>الدفع السريع عبر أبل باي ({total.toFixed(3)} ر.ع)</span>
-                    </>
-                  ) : (
-                    <>
-                      <CreditCard className="w-4 h-4" />
-                      <span>خصم {total.toFixed(3)} ر.ع من البطاقة الآن</span>
-                      <ShieldCheck className="w-4 h-4" />
                     </>
                   )}
                 </button>
@@ -1922,6 +1633,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     `قمت بإتمام الطلب بالرقم المرجعي: #${completedOrder.id}\n` +
                     `الاسم: ${completedOrder.customer.fullName}\n` +
                     `المنتجات: ${itemsSummaryText}\n` +
+                    (completedOrder.isGift
+                      ? `🎁 طلب كهدية` +
+                        (completedOrder.giftRecipientName ? ` إلى: ${completedOrder.giftRecipientName}` : '') +
+                        (completedOrder.giftRecipientPhone ? ` (${completedOrder.giftRecipientPhone})` : '') +
+                        '\n' +
+                        (completedOrder.giftMessage ? `رسالة الإهداء: ${completedOrder.giftMessage}\n` : '')
+                      : '') +
                     (completedOrder.orderNotes ? `ملاحظات: ${completedOrder.orderNotes}\n` : '') +
                     `المبلغ الإجمالي: ${completedOrder.total.toFixed(3)} ر.ع\n` +
                     (completedOrder.paymentStatus === 'paid'
@@ -2091,8 +1809,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 )}
               </div>
 
-              {/* Digital Case Download Links (if digital) */}
-              {completedOrder.items.some(i => i.type === 'digital') && (
+              {/* Digital Case Delivery Status: Only expose download links AFTER verified payment */}
+              {completedOrder.paymentStatus === 'paid' && completedOrder.items.some(i => i.type === 'digital') && (
                 <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 text-right space-y-3">
                   <div className="flex items-center gap-2 text-red-800 font-bold text-xs">
                     <DownloadCloud className="w-4 h-4" />
@@ -2138,6 +1856,25 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
                       {downloadNotice}
                     </div>
+                  )}
+                </div>
+              )}
+
+              {completedOrder.paymentStatus !== 'paid' && (
+                <div className="p-4 rounded-2xl bg-amber-50/90 border border-amber-300 text-right space-y-2 text-xs text-amber-950">
+                  <div className="font-black text-red-900 flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span>بانتظار استلام إيصال التحويل لتأكيد الطلب وتسليمه</span>
+                  </div>
+                  {completedOrder.items.some(i => i.type === 'digital') && (
+                    <p className="leading-relaxed font-medium">
+                      • <strong>للمنتجات الرقمية:</strong> سيتم إرسال ملف القضية لك مباشرة عبر الواتساب بعد إرسال صورة إيصال التحويل والتأكد منه.
+                    </p>
+                  )}
+                  {completedOrder.items.some(i => i.type === 'physical') && (
+                    <p className="leading-relaxed font-medium">
+                      • <strong>للمنتجات الورقية:</strong> سيتم تجهيز وشحن طلبك إليك بعد إرسال صورة إيصال التحويل والتأكد منه.
+                    </p>
                   )}
                 </div>
               )}

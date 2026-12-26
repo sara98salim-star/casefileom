@@ -50,34 +50,47 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
            o.customer.phone.includes(clean)
     );
 
-    if (foundLocal) {
-      setSearchedOrder(foundLocal);
-      return;
-    }
+    const lookupOrderId = foundLocal ? foundLocal.id : clean;
 
     if (onLookupCloudOrder) {
       setIsSearching(true);
       try {
-        const cloudMatch = await onLookupCloudOrder(clean);
+        const cloudMatch = await onLookupCloudOrder(lookupOrderId);
         if (cloudMatch) {
-          setSearchedOrder(cloudMatch);
+          setSearchedOrder(
+            foundLocal
+              ? {
+                  ...foundLocal,
+                  status: cloudMatch.status,
+                  trackingNumber: cloudMatch.trackingNumber || foundLocal.trackingNumber,
+                }
+              : cloudMatch
+          );
           setIsSearching(false);
           return;
         }
       } catch {
-        // fallback to errorMsg
+        // fallback to local order below
       } finally {
         setIsSearching(false);
       }
+    }
+
+    if (foundLocal) {
+      setSearchedOrder(foundLocal);
+      return;
     }
 
     setErrorMsg('لم يتم العثور على طلب بهذا الرقم. تأكد من إدخال رقم الطلب الصحيح (مثال: OM-4821).');
   };
 
   useEffect(() => {
-    if (isOpen && initialQuery) {
+    if (!isOpen) return;
+    if (initialQuery) {
       setQuery(initialQuery);
-      performLookup(initialQuery);
+      void performLookup(initialQuery);
+    } else if (orders[0]?.id) {
+      void performLookup(orders[0].id);
     }
   }, [isOpen, initialQuery]);
 
@@ -96,6 +109,7 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
   ];
 
   const getStepStatus = (stepKey: string, currentStatus: string) => {
+    if (currentStatus === 'cancelled') return 'upcoming';
     const orderLevels: Record<string, number> = {
       'new': 1,
       'processing': 2,
@@ -239,6 +253,11 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
               {/* Progress Timeline */}
               <div className="space-y-4">
                 <h4 className="text-xs font-bold text-stone-600">مسار الشحنة وتحديثات التحريز:</h4>
+                {searchedOrder.status === 'cancelled' && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-900 text-xs font-bold">
+                    تم إلغاء هذا الطلب. إذا كان لديك أي استفسار، تواصل معنا عبر الواتساب.
+                  </div>
+                )}
                 <div className="space-y-4 relative pr-2">
                   {/* Vertical connecting line */}
                   <div className="absolute right-4 top-2 bottom-2 w-0.5 bg-stone-200 pointer-events-none" />

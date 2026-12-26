@@ -407,27 +407,44 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             </div>
           </div>
 
-          {/* How to Play Step by Step */}
-          <div className="border-t border-stone-200 pt-6 space-y-4">
-            <h3 className="text-lg font-bold text-stone-900 flex items-center gap-2">
-              <Layers className="w-5 h-5 text-red-800" />
-              <span>كيف تبدأ التحقيق؟</span>
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-center">
-              {(product.howToPlaySteps && product.howToPlaySteps.length > 0
-                ? product.howToPlaySteps
-                : DEFAULT_HOW_TO_PLAY_STEPS
-              ).map((stepItem, idx) => (
-                <div key={idx} className="p-3.5 rounded-xl bg-[#faf8f6] border border-stone-200 space-y-1.5 shadow-xs">
-                  <div className="w-7 h-7 rounded-full bg-red-800 text-white font-bold text-xs flex items-center justify-center mx-auto">
-                    {idx + 1}
+          {/* How to Play Step by Step (Optional / Deletable) */}
+          {product.showHowToPlay !== false && (
+            <div className="border-t border-stone-200 pt-6 space-y-4">
+              <h3 className="text-lg font-bold text-stone-900 flex items-center gap-2">
+                <Layers className="w-5 h-5 text-red-800" />
+                <span>{product.howToPlayTitle?.trim() || 'كيف تبدأ التحقيق؟'}</span>
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-center">
+                {(product.howToPlaySteps && product.howToPlaySteps.length > 0
+                  ? product.howToPlaySteps
+                  : DEFAULT_HOW_TO_PLAY_STEPS
+                ).map((stepItem, idx) => (
+                  <div key={idx} className="p-3.5 rounded-xl bg-[#faf8f6] border border-stone-200 space-y-1.5 shadow-xs">
+                    <div className="w-7 h-7 rounded-full bg-red-800 text-white font-bold text-xs flex items-center justify-center mx-auto">
+                      {idx + 1}
+                    </div>
+                    <div className="text-xs font-bold text-stone-900">{stepItem.title}</div>
+                    <div className="text-[11px] text-stone-600">{stepItem.subtitle}</div>
                   </div>
-                  <div className="text-xs font-bold text-stone-900">{stepItem.title}</div>
-                  <div className="text-[11px] text-stone-600">{stepItem.subtitle}</div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
+          )}
+
+          {/* Custom Product Sections (e.g., مميزات التجربة) */}
+          {(product.customSections || [])
+            .filter((sec) => sec && sec.title?.trim())
+            .map((sec, sIdx) => (
+              <div key={sIdx} className="border-t border-stone-200 pt-6 space-y-3">
+                <h3 className="text-lg font-bold text-stone-900 flex items-center gap-2">
+                  <Sparkles className="w-5 h-5 text-red-800" />
+                  <span>{sec.title}</span>
+                </h3>
+                <div className="bg-[#faf8f6] p-4 rounded-2xl border border-stone-200">
+                  <RichTextViewer text={sec.content || ''} />
+                </div>
+              </div>
+            ))}
 
           {/* Case Reviews & Star+Emoji Feedback Form */}
           <div className="border-t border-stone-200 pt-6 space-y-4">

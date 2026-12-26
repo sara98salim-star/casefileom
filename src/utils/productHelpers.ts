@@ -110,7 +110,7 @@ export function getProductBadgeMeta(product: CaseProduct): { label: string; clas
 }
 
 export const CLOUD_HOST_ORIGIN = 'https://ais-pre-nnytjrurahey77eokcbqn4-208376106644.europe-west1.run.app';
-export const PUBLIC_CASEFILE_URL = `${CLOUD_HOST_ORIGIN}/casefile`;
+export const PUBLIC_CASEFILE_URL = `${CLOUD_HOST_ORIGIN}/casefileom`;
 export const PUBLIC_STORE_ORIGIN = 'https://casefileom.com';
 export const DEFAULT_SHORT_STORE_URL = PUBLIC_CASEFILE_URL;
 
@@ -123,7 +123,7 @@ export function getDirectCasefileUrl(): string {
       !origin.includes('127.0.0.1') &&
       !origin.includes('ais-dev-')
     ) {
-      return `${origin}/casefile`;
+      return `${origin}/casefileom`;
     }
   }
   return PUBLIC_CASEFILE_URL;
@@ -304,6 +304,9 @@ export function buildWhatsappInvoiceMessage(order: Order, settings: StoreSetting
   }
   if (order.isGift && order.giftRecipientName) {
     lines.push(`🎁 *إهداء إلى:* ${order.giftRecipientName}`);
+  }
+  if (order.isGift && order.giftRecipientPhone) {
+    lines.push(`📱 *رقم المهدى إليه:* ${order.giftRecipientPhone}`);
   }
   if (order.orderNotes) {
     lines.push(`📝 *ملاحظاتك:* ${order.orderNotes}`);

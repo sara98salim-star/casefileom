@@ -9,7 +9,6 @@ import {
   CaseType,
   DifficultyLevel,
   Expense,
-  AbandonedCart,
   CustomerRecord,
   SallaApp,
   ProductBadgeType,
@@ -17,6 +16,7 @@ import {
   TrustBadgeIconName,
   TrustBadgeItem,
   HowToPlayStep,
+  ProductCustomSection,
   CategoryItem,
   ShippingCountryZone
 } from '../types/store';
@@ -97,9 +97,10 @@ import {
   LayoutTemplate,
   Building2,
   MapPin,
-  Send
+  Mail
 } from 'lucide-react';
 import { auth } from '../firebase';
+import { sendTestOrderEmail } from '../utils/orderEmail';
 import { readAndCompressImage, readMultipleImages } from '../utils/imageUpload';
 import {
   buildCustomerWhatsappUrl,
@@ -127,7 +128,6 @@ import { formatReadableFirestoreError, sanitizeCouponCode } from '../services/fi
 export type AdminTabType = 
   | 'overview' 
   | 'orders' 
-  | 'abandoned_carts'
   | 'customers'
   | 'products'
   | 'coupons'
@@ -146,7 +146,6 @@ interface AdminDashboardProps {
   reviews: Review[];
   settings: StoreSettings;
   expenses?: Expense[];
-  abandonedCarts?: AbandonedCart[];
   customers?: CustomerRecord[];
   sallaApps?: SallaApp[];
   onUpdateSettings: (newSettings: StoreSettings) => Promise<void> | void;
@@ -166,7 +165,6 @@ interface AdminDashboardProps {
   onAddExpense?: (expense: Expense) => Promise<void> | void;
   onDeleteExpense?: (id: string) => Promise<void> | void;
   onViewInvoice?: (order: Order) => void;
-  onRecoverAbandonedCart?: (cartId: string) => void;
   onToggleSallaApp?: (appId: string) => void;
   authReady?: boolean;
   merchantEmail?: string | null;
@@ -187,7 +185,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   reviews,
   settings,
   expenses = [],
-  abandonedCarts = [],
   customers = [],
   sallaApps = [],
   onUpdateSettings,
@@ -207,7 +204,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onAddExpense,
   onDeleteExpense,
   onViewInvoice,
-  onRecoverAbandonedCart,
   onToggleSallaApp,
   authReady = true,
   merchantEmail = null,
@@ -268,6 +264,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     { title: 'قارن البصمات والأوقات', subtitle: 'استبعد الأبرياء وحدد الدافع والسلاح' },
     { title: 'أعلن القاتل وافتح الظرف', subtitle: 'اكسر الشمع الأحمر واقرأ الحل الكامل' }
   ]);
+  const [newShowHowToPlay, setNewShowHowToPlay] = useState(true);
+  const [newHowToPlayTitle, setNewHowToPlayTitle] = useState('كيف تبدأ التحقيق؟');
+  const [newCustomSections, setNewCustomSections] = useState<ProductCustomSection[]>([]);
   const [customBadgeTitle, setCustomBadgeTitle] = useState('');
   const [customBadgeSubtitle, setCustomBadgeSubtitle] = useState('');
   const [customBadgeIcon, setCustomBadgeIcon] = useState<TrustBadgeIconName>('Clock');
@@ -293,11 +292,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [categoriesSavedNotice, setCategoriesSavedNotice] = useState(false);
   const [copiedInvoiceOrderId, setCopiedInvoiceOrderId] = useState<string | null>(null);
 
-  // Coupon state: Add & Edit
-  const [showAddCouponModal, setShowAddCouponModal] = useState(false);
+  // Coupon state: Add & Manage
   const [couponCode, setCouponCode] = useState('');
+  const [couponDiscountType, setCouponDiscountType] = useState<'percent' | 'amount' | 'free_shipping'>('percent');
   const [couponPercent, setCouponPercent] = useState<number>(15);
-  const [couponMinPurchase, setCouponMinPurchase] = useState<number>(10);
+  const [couponAmount, setCouponAmount] = useState<number>(2);
+  const [couponFreeShipping, setCouponFreeShipping] = useState<boolean>(false);
+  const [couponMinPurchase, setCouponMinPurchase] = useState<number>(0);
+  const [couponExpiryDate, setCouponExpiryDate] = useState<string>('2026-12-31');
 
   // Store Settings state (synced with settings prop) + 8-section Salla sub-navigation
   const [settingsForm, setSettingsForm] = useState<StoreSettings>({ ...settings });
@@ -387,76 +389,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
     return Notification.permission;
   });
-  const [telegramStatus, setTelegramStatus] = useState<{ loading: boolean; configured: boolean; chatCount: number }>({
-    loading: false,
-    configured: false,
-    chatCount: 0,
-  });
-  const [telegramTesting, setTelegramTesting] = useState(false);
-  const [telegramFeedback, setTelegramFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [emailTesting, setEmailTesting] = useState(false);
+  const [emailFeedback, setEmailFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  useEffect(() => {
-    if (!isVerifiedAdmin) return;
-    let cancelled = false;
-    const checkStatus = async () => {
-      try {
-        const token = await auth.currentUser?.getIdToken();
-        if (!token) return;
-        setTelegramStatus((prev) => ({ ...prev, loading: true }));
-        const res = await fetch('/api/telegram/status', {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const data = (await res.json().catch(() => null)) as { configured?: boolean; chatCount?: number } | null;
-        if (!cancelled && res.ok && data) {
-          setTelegramStatus({
-            loading: false,
-            configured: Boolean(data.configured),
-            chatCount: Number(data.chatCount) || 0,
-          });
-        } else if (!cancelled) {
-          setTelegramStatus({ loading: false, configured: false, chatCount: 0 });
-        }
-      } catch {
-        if (!cancelled) setTelegramStatus({ loading: false, configured: false, chatCount: 0 });
-      }
-    };
-    void checkStatus();
-    return () => {
-      cancelled = true;
-    };
-  }, [isVerifiedAdmin, activeTab, settingsSubTab]);
-
-  const handleSendTestTelegram = async () => {
-    setTelegramTesting(true);
-    setTelegramFeedback(null);
+  const handleSendTestEmail = async () => {
+    setEmailTesting(true);
+    setEmailFeedback(null);
     try {
-      const token = await auth.currentUser?.getIdToken();
-      if (!token) {
-        setTelegramFeedback({ type: 'error', text: 'يرجى تسجيل الدخول بحساب التاجر أولاً.' });
-        return;
-      }
-      const res = await fetch('/api/telegram/notify', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ type: 'test' }),
+      const result = await sendTestOrderEmail(settingsForm.email || 'sara98salim@gmail.com');
+      setEmailFeedback({
+        type: result.ok ? 'success' : 'error',
+        text: result.message,
       });
-      const data = (await res.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
-      if (res.ok && data?.ok) {
-        setTelegramFeedback({ type: 'success', text: data.message || 'تم إرسال رسالة التجربة إلى تلغرام بنجاح!' });
-        setTelegramStatus((prev) => ({ ...prev, configured: true }));
-      } else {
-        setTelegramFeedback({
-          type: 'error',
-          text: data?.message || 'تأكدي من إضافة TELEGRAM_BOT_TOKEN و TELEGRAM_CHAT_ID في Netlify.',
-        });
-      }
-    } catch {
-      setTelegramFeedback({ type: 'error', text: 'تعذر الاتصال بخدمة تلغرام حالياً.' });
     } finally {
-      setTelegramTesting(false);
+      setEmailTesting(false);
     }
   };
 
@@ -534,8 +480,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  // Salla Abandoned Carts, Customers, and Apps state
-  const [localAbandonedCarts, setLocalAbandonedCarts] = useState<AbandonedCart[]>(abandonedCarts);
+  // Customers & Auth state
   const [localCustomers, setLocalCustomers] = useState<CustomerRecord[]>(customers);
   const [customerSearch, setCustomerSearch] = useState('');
   const [isSigningIn, setIsSigningIn] = useState(false);
@@ -570,10 +515,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setAuthError('حدث خطأ أثناء تسجيل الخروج.');
     }
   };
-
-  React.useEffect(() => {
-    setLocalAbandonedCarts(abandonedCarts || []);
-  }, [abandonedCarts]);
 
   React.useEffect(() => {
     setLocalCustomers(customers || []);
@@ -692,7 +633,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const TAB_LABELS: Record<AdminTabType, string> = {
     overview: 'الرئيسية والتقارير',
     orders: 'إدارة الطلبات',
-    abandoned_carts: 'السلات المتروكة',
     customers: 'العملاء والتقييمات',
     products: 'المنتجات والمخزون',
     coupons: 'العروض والولاء',
@@ -755,6 +695,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       crimeDescription: newCrimeDesc.trim() || newSummary.trim(),
       contents: [],
       howToPlaySteps: newHowToPlaySteps.filter((st) => st.title.trim().length > 0),
+      showHowToPlay: newShowHowToPlay,
+      howToPlayTitle: newHowToPlayTitle.trim() || undefined,
+      customSections: newCustomSections.filter((sec) => sec.title.trim().length > 0),
       evidenceList: [
         {
           id: 'ev-auto-1',
@@ -822,6 +765,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       { title: 'قارن البصمات والأوقات', subtitle: 'استبعد الأبرياء وحدد الدافع والسلاح' },
       { title: 'أعلن القاتل وافتح الظرف', subtitle: 'اكسر الشمع الأحمر واقرأ الحل الكامل' }
     ]);
+    setNewShowHowToPlay(true);
+    setNewHowToPlayTitle('كيف تبدأ التحقيق؟');
+    setNewCustomSections([]);
     setNewGalleryImages(['/src/assets/images/product_case_box_deluxe_1793955872923.jpg']);
     setNewGalleryUrlInput('');
   };
@@ -837,16 +783,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     const newCoupon: Coupon = {
       code: cleanedCode,
-      discountPercent: Math.max(1, Math.min(95, Number(couponPercent) || 10)),
+      ...(couponDiscountType === 'percent'
+        ? { discountPercent: Math.max(1, Math.min(100, Number(couponPercent) || 10)) }
+        : {}),
+      ...(couponDiscountType === 'amount'
+        ? { discountAmount: Math.max(0.1, Number(couponAmount) || 1) }
+        : {}),
+      freeShipping: couponDiscountType === 'free_shipping' ? true : Boolean(couponFreeShipping),
       minPurchase: Math.max(0, Number(couponMinPurchase) || 0),
       isActive: true,
       usageCount: 0,
-      expiryDate: '2026-12-31'
+      expiryDate: couponExpiryDate || '2026-12-31'
     };
 
     try {
       await onAddCoupon(newCoupon);
-      setShowAddCouponModal(false);
       setCouponCode('');
       setCouponFormError(null);
       setAdminActionFeedback({ type: 'success', text: `تم إنشاء وتفعيل كود الخصم (${newCoupon.code}) بنجاح!` });
@@ -1080,26 +1031,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   activeTab === 'orders' ? 'bg-white/20 text-white' : pendingOrders > 0 ? 'bg-[#b51a00]/10 text-[#b51a00]' : 'text-[#556070]'
                 }`}>
                   {orders.length}
-                </span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('abandoned_carts')}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors cursor-pointer ${
-                activeTab === 'abandoned_carts'
-                  ? 'bg-[#b51a00] text-white font-bold'
-                  : 'text-[#556070] hover:text-[#0B1220] hover:bg-[#F7F7F7]'
-              }`}
-            >
-              <ShoppingCart className="w-4 h-4 shrink-0" />
-              <div className="flex-1 flex justify-between items-center">
-                <span>السلات المتروكة</span>
-                <span className={`text-[11px] tabular-nums ${
-                  activeTab === 'abandoned_carts' ? 'text-white/90' : 'text-[#556070]'
-                }`}>
-                  {localAbandonedCarts.length}
                 </span>
               </div>
             </button>
@@ -2858,16 +2789,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(directAdminUrl);
-                    setCopiedPortalUrl(true);
-                    setTimeout(() => setCopiedPortalUrl(false), 2500);
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-red-800 hover:bg-red-900 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-                  title="نسخ رابط لوحة التحكم لمتابعة الطلبات على جوالك"
+                  onClick={() => setShowInvoiceCustomizer((v) => !v)}
+                  className="px-3.5 py-2 rounded-xl bg-white hover:bg-stone-100 text-stone-900 border border-stone-300 font-bold text-xs flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
                 >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>{copiedPortalUrl ? 'تم نسخ رابط الإدارة ✓' : 'نسخ رابط لوحة التحكم للجوال 📱'}</span>
+                  <Receipt className="w-4 h-4 text-red-800" />
+                  <span>{showInvoiceCustomizer ? 'إخفاء تخصيص الفاتورة' : 'تخصيص الفاتورة PDF'}</span>
                 </button>
               </div>
             </div>
@@ -2884,55 +2810,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
               </div>
             )}
-
-            {/* 24/7 Mobile Checking Card */}
-            <div className="p-4 rounded-2xl bg-linear-to-r from-stone-900 to-red-950 text-white border border-stone-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-red-300 text-xs font-bold">
-                  <Smartphone className="w-4 h-4" />
-                  <span>رابط دخول لوحة التحكم 24/7 من الهاتف المحمول (والرابط القصير للزباين: <span dir="ltr" className="font-mono text-white">{shortStoreUrl}</span>):</span>
-                </div>
-                <div className="text-xs font-mono text-amber-300 select-all break-all" dir="ltr">
-                  {directAdminUrl}
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                <PWAInstallButton variant="dark" showFallbackGuide />
-                {notificationPermission !== 'unsupported' && (
-                  <button
-                    type="button"
-                    onClick={handleEnableBrowserNotifications}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                      notificationPermission === 'granted'
-                        ? 'bg-emerald-600/20 text-emerald-200 border border-emerald-400/40'
-                        : 'bg-amber-400 hover:bg-amber-300 text-stone-950'
-                    }`}
-                  >
-                    <Bell className="w-3.5 h-3.5" />
-                    <span>{notificationPermission === 'granted' ? 'إشعارات الجوال مفعّلة ✓' : 'تفعيل إشعارات الجوال 🔔'}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowInvoiceCustomizer((v) => !v)}
-                  className="px-3 py-1.5 rounded-lg bg-white text-stone-900 hover:bg-stone-100 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Receipt className="w-3.5 h-3.5 text-red-800" />
-                  <span>{showInvoiceCustomizer ? 'إخفاء تخصيص الفاتورة' : 'تخصيص الفاتورة PDF'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('settings');
-                    setSettingsSubTab('whatsapp_invoices');
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-100 text-xs font-bold border border-sky-400/40 transition-colors cursor-pointer flex items-center gap-1.5"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>{telegramStatus.configured ? 'تلغرام متصل ✓' : 'ربط إشعارات تلغرام'}</span>
-                </button>
-              </div>
-            </div>
 
             {showInvoiceCustomizer && (
               <div className="p-6 rounded-2xl bg-white border border-stone-200 space-y-5 shadow-xs">
@@ -3101,6 +2978,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           {o.isGift && (
                             <div className="text-[10px] text-amber-800 font-bold mt-0.5">
                               🎁 هدية {o.giftRecipientName ? `لـ ${o.giftRecipientName}` : ''}
+                              {o.giftRecipientPhone ? ` (${o.giftRecipientPhone})` : ''}
                             </div>
                           )}
                           {o.orderNotes && (
@@ -3262,157 +3140,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
 
-          </div>
-        )}
-
-        {/* TAB: SALLA ABANDONED CARTS (السلات المتروكة) */}
-        {activeTab === 'abandoned_carts' && (
-          <div className="space-y-6 animate-fadeIn">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[10px]">
-                    ميزة سلة الحصرية ⭐
-                  </span>
-                  <h2 className="text-2xl font-black text-stone-900">السلات المتروكة (Abandoned Carts)</h2>
-                </div>
-                <p className="text-xs text-stone-600 mt-1">
-                  استرجع العملاء الذين وضعوا قضايا في سلة المشتريات ولم يكملوا الدفع، وأرسل لهم كوبون خصم تحفيزي بالواتساب بنقرة واحدة!
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-stone-600">
-                  كود الاسترجاع الافتراضي:
-                </span>
-                <span className="px-2.5 py-1 rounded-lg bg-stone-900 text-amber-400 font-mono font-black text-xs">
-                  COMEBACK15 (خصم 15%)
-                </span>
-              </div>
-            </div>
-
-            {/* KPI Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="p-5 rounded-2xl bg-white border border-stone-200 shadow-xs space-y-1">
-                <div className="flex items-center justify-between text-stone-500 text-xs font-bold">
-                  <span>السلات المتروكة حالياً</span>
-                  <ShoppingCart className="w-4 h-4 text-amber-500" />
-                </div>
-                <div className="text-2xl font-black text-stone-900">
-                  {localAbandonedCarts.length} سلات
-                </div>
-                <div className="text-[11px] text-stone-500">عملاء بانتظار رسالة تذكير</div>
-              </div>
-
-              <div className="p-5 rounded-2xl bg-white border border-stone-200 shadow-xs space-y-1">
-                <div className="flex items-center justify-between text-stone-500 text-xs font-bold">
-                  <span>القيمة المالية المعلقة</span>
-                  <Coins className="w-4 h-4 text-red-800" />
-                </div>
-                <div className="text-2xl font-black text-red-800 tabular-nums">
-                  {localAbandonedCarts.reduce((sum, c) => sum + c.total, 0).toFixed(3)} ر.ع
-                </div>
-                <div className="text-[11px] text-emerald-600 font-bold">يمكن استرجاع ما يصل إلى 40% منها</div>
-              </div>
-
-              <div className="p-5 rounded-2xl bg-white border border-stone-200 shadow-xs space-y-1">
-                <div className="flex items-center justify-between text-stone-500 text-xs font-bold">
-                  <span>السلات المسترجعة بنجاح</span>
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                </div>
-                <div className="text-2xl font-black text-emerald-700">
-                  {localAbandonedCarts.filter(c => c.recoverySent).length} عملاء
-                </div>
-                <div className="text-[11px] text-stone-500">تمت مراسلتهم بالواتساب</div>
-              </div>
-            </div>
-
-            {/* Abandoned Carts Table */}
-            <div className="bg-white rounded-3xl border border-stone-200 p-6 shadow-sm space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="font-bold text-stone-900 text-sm">قائمة السلات غير المكتملة</h3>
-                <span className="text-xs text-stone-500">
-                  تحديث فوري لكل عميل يغادر صفحة الدفع
-                </span>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-right text-xs">
-                  <thead>
-                    <tr className="border-b border-stone-200 text-stone-500 pb-3">
-                      <th className="py-2.5 font-bold">العميل والجوال</th>
-                      <th className="py-2.5 font-bold">الولاية</th>
-                      <th className="py-2.5 font-bold">محتويات السلة</th>
-                      <th className="py-2.5 font-bold">المبلغ</th>
-                      <th className="py-2.5 font-bold">وقت الترك</th>
-                      <th className="py-2.5 font-bold text-center">حالة الاسترجاع</th>
-                      <th className="py-2.5 font-bold text-center">إجراء سلة</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-stone-100 text-stone-800">
-                    {localAbandonedCarts.map((cart) => {
-                      const msg = `مرحباً ${cart.customerName}! 🔍\nلاحظنا في متجر (ملف قضية) أنك تركت قضاياك في السلة.\nلإكمال طلبك وحل القضية الجنائية اليوم، يسرنا إهداؤك كود خصم خاص 15%:\nكود الخصم: ${cart.recoveryDiscountCode}\nرابط إكمال السلة مباشرة: ${shortStoreUrl}`;
-                      const waLink = `https://wa.me/${cart.phone}?text=${encodeURIComponent(msg)}`;
-
-                      return (
-                        <tr key={cart.id} className="hover:bg-stone-50">
-                          <td className="py-3">
-                            <div className="font-bold text-stone-900">{cart.customerName}</div>
-                            <div className="text-[10px] text-stone-500 font-mono" dir="ltr">{cart.phone}</div>
-                          </td>
-                          <td className="py-3 font-medium text-stone-700">
-                            {cart.city}
-                          </td>
-                          <td className="py-3">
-                            {cart.items.map((it, idx) => (
-                              <div key={idx} className="text-stone-700 font-medium truncate max-w-xs">
-                                {it.productTitle} ×{it.quantity}
-                              </div>
-                            ))}
-                          </td>
-                          <td className="py-3 font-black text-red-800 tabular-nums">
-                            {cart.total.toFixed(3)} ر.ع
-                          </td>
-                          <td className="py-3 text-[11px] text-stone-500">
-                            {cart.abandonedAt}
-                          </td>
-                          <td className="py-3 text-center">
-                            {cart.recoverySent ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                                <Check className="w-3 h-3" />
-                                <span>تم إرسال الكوبون</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
-                                <span>بانتظار المراسلة</span>
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 text-center">
-                            <a
-                              href={waLink}
-                              target="_blank"
-                              rel="noreferrer"
-                              onClick={() => {
-                                setLocalAbandonedCarts(prev =>
-                                  prev.map(c => c.id === cart.id ? { ...c, recoverySent: true } : c)
-                                );
-                                if (onRecoverAbandonedCart) onRecoverAbandonedCart(cart.id);
-                              }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer"
-                              title="إرسال رسالة تذكير بالواتساب مع كود الخصم"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5" />
-                              <span>استرجاع بالواتساب 💬</span>
-                            </a>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
           </div>
         )}
 
@@ -4896,19 +4623,204 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* TAB 5: COUPONS & PROMOTIONS */}
         {activeTab === 'coupons' && (
           <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <h2 className="text-2xl font-black text-stone-900">الخصومات، العروض، وقسائم التخفيض</h2>
-                <p className="text-xs text-stone-600 mt-1">التحكم في نسبة الخصم المباشر للمتجر، الشريط الإعلاني، وأكواد القسائم</p>
+            <div>
+              <h2 className="text-2xl font-black text-stone-900">العروض وأكواد الخصم</h2>
+              <p className="text-xs text-stone-600 mt-1">إنشاء أكواد خصم بالنسبة أو المبلغ الثابت أو التوصيل المجاني، والتحكم في الخصم العام</p>
+            </div>
+
+            {/* Straightforward Inline Coupon Builder */}
+            <form onSubmit={handleCreateCoupon} className="p-6 rounded-2xl bg-white border border-stone-200 space-y-4 shadow-xs">
+              <div className="flex items-center gap-2.5 border-b border-stone-100 pb-3">
+                <div className="p-2 rounded-xl bg-red-50 text-red-800">
+                  <Tag className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-black text-base text-stone-900">إنشاء كود خصم جديد</h3>
+                  <p className="text-xs text-stone-500">اختر خصم بالنسبة المئوية (%) أو بمبلغ ثابت (ر.ع) أو توصيل مجاني</p>
+                </div>
               </div>
 
-              <button
-                onClick={() => setShowAddCouponModal(true)}
-                className="px-4 py-2.5 rounded-xl bg-red-800 hover:bg-red-900 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition-all self-start cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>إنشاء كود قسيمة جديد</span>
-              </button>
+              {couponFormError && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-900 text-xs font-bold">
+                  {couponFormError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-stone-700 mb-1">كود الخصم (إنجليزي وأرقام) *</label>
+                  <input
+                    type="text"
+                    required
+                    dir="ltr"
+                    placeholder="مثال: OMAN15"
+                    value={couponCode}
+                    onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                    className="w-full bg-white border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-stone-900 uppercase focus:outline-none focus:border-red-800"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-stone-700 mb-1">نوع الخصم *</label>
+                  <select
+                    value={couponDiscountType}
+                    onChange={(e) => {
+                      const next = e.target.value as 'percent' | 'amount' | 'free_shipping';
+                      setCouponDiscountType(next);
+                      if (next === 'free_shipping') setCouponFreeShipping(true);
+                    }}
+                    className="w-full bg-white border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs font-bold text-stone-900 focus:outline-none focus:border-red-800"
+                  >
+                    <option value="percent">نسبة مئوية (%)</option>
+                    <option value="amount">مبلغ ثابت (ر.ع)</option>
+                    <option value="free_shipping">توصيل مجاني فقط</option>
+                  </select>
+                </div>
+
+                {couponDiscountType === 'percent' && (
+                  <div>
+                    <label className="block text-xs font-bold text-stone-700 mb-1">نسبة الخصم (%) *</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="100"
+                      step="1"
+                      required
+                      value={couponPercent}
+                      onChange={(e) => setCouponPercent(Number(e.target.value))}
+                      className="w-full bg-white border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-stone-900 focus:outline-none focus:border-red-800"
+                    />
+                  </div>
+                )}
+
+                {couponDiscountType === 'amount' && (
+                  <div>
+                    <label className="block text-xs font-bold text-stone-700 mb-1">مبلغ الخصم ({settingsForm.currencySymbol || 'ر.ع'}) *</label>
+                    <input
+                      type="number"
+                      min="0.1"
+                      step="0.1"
+                      required
+                      value={couponAmount}
+                      onChange={(e) => setCouponAmount(Number(e.target.value))}
+                      className="w-full bg-white border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-stone-900 focus:outline-none focus:border-red-800"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-bold text-stone-700 mb-1">الحد الأدنى للطلب ({settingsForm.currencySymbol || 'ر.ع'})</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value={couponMinPurchase}
+                    onChange={(e) => setCouponMinPurchase(Number(e.target.value))}
+                    className="w-full bg-white border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-stone-900 focus:outline-none focus:border-red-800"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-stone-700 mb-1">تاريخ الانتهاء</label>
+                  <input
+                    type="date"
+                    value={couponExpiryDate}
+                    onChange={(e) => setCouponExpiryDate(e.target.value)}
+                    className="w-full bg-white border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-stone-900 focus:outline-none focus:border-red-800"
+                  />
+                </div>
+
+                {couponDiscountType !== 'free_shipping' && (
+                  <label className="flex items-center gap-2.5 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 cursor-pointer self-end">
+                    <input
+                      type="checkbox"
+                      checked={couponFreeShipping}
+                      onChange={(e) => setCouponFreeShipping(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-700"
+                    />
+                    <span className="text-xs font-bold text-emerald-900">توصيل مجاني أيضاً</span>
+                  </label>
+                )}
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="submit"
+                  className="px-6 py-2.5 rounded-xl bg-red-800 hover:bg-red-900 text-white font-black text-xs shadow-sm transition-all cursor-pointer flex items-center gap-2"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>إضافة وحفظ كود الخصم</span>
+                </button>
+              </div>
+            </form>
+
+            {/* Coupons List right underneath */}
+            <div className="space-y-3">
+              <h3 className="text-sm font-black text-stone-900">أكواد الخصم المحفوظة ({coupons.length})</h3>
+              {coupons.length === 0 ? (
+                <div className="p-6 rounded-2xl bg-stone-50 border border-stone-200 text-center text-xs text-stone-500 font-bold">
+                  لا توجد أكواد خصم حالياً. أضف أول كود من النموذج أعلاه.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  {coupons.map((c) => {
+                    const summaryParts: string[] = [];
+                    if (c.discountPercent) summaryParts.push(`خصم ${c.discountPercent}%`);
+                    if (c.discountAmount) summaryParts.push(`خصم ${Number(c.discountAmount).toFixed(3)} ${settingsForm.currencySymbol || 'ر.ع'}`);
+                    if (c.freeShipping) summaryParts.push('توصيل مجاني');
+                    return (
+                      <div key={c.code} className={`p-5 rounded-2xl bg-white border space-y-3 shadow-xs ${c.isActive ? 'border-stone-200' : 'border-stone-200 opacity-65'}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-base font-black text-red-800 bg-red-50 px-3 py-1 rounded-lg border border-red-200 uppercase tracking-wider">
+                            {c.code}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={isMutatingAction}
+                              onClick={() => {
+                                void runCloudAction(
+                                  () => onAddCoupon({ ...c, isActive: !c.isActive }),
+                                  c.isActive ? `تم إيقاف الكود (${c.code}).` : `تم تفعيل الكود (${c.code}).`
+                                );
+                              }}
+                              className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer border ${
+                                c.isActive
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : 'bg-stone-100 text-stone-600 border-stone-300'
+                              }`}
+                            >
+                              {c.isActive ? 'نشط' : 'موقوف'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isMutatingAction}
+                              onClick={() => {
+                                void runCloudAction(() => onDeleteCoupon(c.code), `تم حذف القسيمة (${c.code}) بنجاح.`);
+                              }}
+                              className="text-stone-400 hover:text-red-700 disabled:opacity-50 p-1 cursor-pointer transition-colors"
+                              title="حذف القسيمة"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="text-xs font-black text-stone-900">
+                          {summaryParts.length > 0 ? summaryParts.join(' + ') : 'خصم ترويجي'}
+                        </div>
+                        <div className="text-[11px] text-stone-500">
+                          الحد الأدنى للطلب: {c.minPurchase} {settingsForm.currencySymbol || 'ر.ع'}
+                        </div>
+                        <div className="text-[11px] text-stone-500 flex justify-between pt-2 border-t border-stone-100">
+                          <span>الاستخدامات: {c.usageCount}</span>
+                          <span>ينتهي: {c.expiryDate}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Direct Storewide Discount Manager (الخصم التلقائي لكافة الزوار) */}
@@ -5081,44 +4993,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <Check className="w-4 h-4" />
                   <span>تحديث وحفظ إعدادات عرض القضية المجانية</span>
                 </button>
-              </div>
-            </div>
-
-            {/* Coupons List */}
-            <div className="space-y-3">
-              <h3 className="text-sm font-black text-stone-900">أكواد القسائم الترويجية النشطة ({coupons.length})</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                {coupons.map((c) => (
-                  <div key={c.code} className="p-5 rounded-2xl bg-white border border-stone-200 space-y-3 shadow-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-base font-black text-red-800 bg-red-50 px-3 py-1 rounded-lg border border-red-200 uppercase tracking-wider">
-                        {c.code}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={isMutatingAction}
-                        onClick={() => {
-                          void runCloudAction(() => onDeleteCoupon(c.code), `تم حذف القسيمة (${c.code}) بنجاح.`);
-                        }}
-                        className="text-stone-400 hover:text-red-700 disabled:opacity-50 p-1 cursor-pointer transition-colors"
-                        title="حذف القسيمة"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    <div className="text-xs text-stone-700">
-                      قيمة الخصم: <strong className="text-stone-900">{c.discountPercent ? `${c.discountPercent}%` : `${c.discountAmount} ر.ع`}</strong>
-                    </div>
-                    <div className="text-[11px] text-stone-500">
-                      الحد الأدنى للطلب: {c.minPurchase} ر.ع
-                    </div>
-                    <div className="text-[11px] text-stone-500 flex justify-between pt-2 border-t border-stone-100">
-                      <span>عدد الاستخدامات: {c.usageCount}</span>
-                      <span>صالحة حتى: {c.expiryDate}</span>
-                    </div>
-                  </div>
-                ))}
               </div>
             </div>
 
@@ -7369,77 +7243,61 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
 
 
-            {/* 8. WHATSAPP & TELEGRAM ORDER NOTIFICATIONS */}
+            {/* 8. EMAIL & WHATSAPP ORDER NOTIFICATIONS */}
             {settingsSubTab === 'whatsapp_invoices' && (
               <div className="space-y-6">
-                <div className="p-6 rounded-2xl bg-white border border-sky-200 space-y-4 shadow-xs">
+                <div className="p-6 rounded-2xl bg-white border border-emerald-200 space-y-4 shadow-xs">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-3">
                     <div className="flex items-center gap-2">
-                      <div className="w-9 h-9 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-600 shrink-0">
-                        <Send className="w-4 h-4" />
+                      <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0">
+                        <Mail className="w-4 h-4" />
                       </div>
                       <div>
-                        <h3 className="font-black text-sm text-stone-900">إشعارات تلغرام الفورية عند كل طلب جديد</h3>
-                        <p className="text-[11px] text-stone-500">يوصلك تنبيه فوري على تطبيق تلغرام بتفاصيل الزبون والمنتجات والمبلغ فور إتمام الشراء</p>
+                        <h3 className="font-black text-sm text-stone-900">إشعارات الطلبات التلقائية عبر البريد الإلكتروني</h3>
+                        <p className="text-[11px] text-stone-500">يوصلك إيميل تلقائي بتفاصيل كل طلب جديد فور إتمام الشراء (يعمل مباشرة بدون إعدادات نتلايفي)</p>
                       </div>
                     </div>
-                    <span
-                      className={`px-3 py-1 rounded-full text-[11px] font-bold shrink-0 self-start sm:self-center ${
-                        telegramStatus.loading
-                          ? 'bg-stone-100 text-stone-600'
-                          : telegramStatus.configured
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : 'bg-amber-50 text-amber-800 border border-amber-200'
-                      }`}
-                    >
-                      {telegramStatus.loading
-                        ? 'جاري الفحص...'
-                        : telegramStatus.configured
-                        ? `متصل وجاهز ✓ (${telegramStatus.chatCount})`
-                        : 'بانتظار الربط في Netlify'}
+                    <span className="px-3 py-1 rounded-full text-[11px] font-bold shrink-0 self-start sm:self-center bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      مفعّل تلقائياً ✓
                     </span>
                   </div>
 
-                  <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 text-xs text-stone-800 space-y-2 leading-relaxed">
-                    <div className="font-black text-stone-900">خطوات الربط السريع (مرة واحدة فقط):</div>
-                    <p>1. افتحي تطبيق <strong>Telegram</strong> وابحثي عن <span className="font-mono font-bold text-sky-700" dir="ltr">@BotFather</span> ثم أرسلي <span className="font-mono bg-white px-1.5 py-0.5 rounded border border-stone-200" dir="ltr">/newbot</span> واتبعي الخطوات لنسخ رمز البوت (Token).</p>
-                    <p>2. ادخلي إلى بوتك الجديد الذي أنشأتيه واضغطي <strong>Start (ابدأ)</strong> حتى يتمكن من مراسلتك.</p>
-                    <p>3. ابحثي في تلغرام عن <span className="font-mono font-bold text-sky-700" dir="ltr">@userinfobot</span> واضغطي Start وانسخي رقم <strong>Id</strong> الخاص بك.</p>
-                    <p>
-                      4. في لوحة <strong>Netlify</strong> ادخلي إلى مشروعك (<span className="font-mono text-[11px]" dir="ltr">casefileom</span>) ثم من القائمة اليسرى اختاري{' '}
-                      <strong>Project configuration ← Environment variables</strong> (أو <strong>Site configuration</strong>) وأضيفي المتغيرين التاليين ثم أعيدي النشر (Trigger deploy):
+                  <div className="space-y-2 text-xs">
+                    <label className="block font-bold text-stone-800">الإيميل الذي تصلك عليه إشعارات الطلبات</label>
+                    <input
+                      type="email"
+                      dir="ltr"
+                      value={settingsForm.email || 'sara98salim@gmail.com'}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, email: e.target.value })}
+                      placeholder="sara98salim@gmail.com"
+                      className="w-full sm:max-w-md bg-stone-50 border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs font-mono text-stone-900 focus:border-emerald-600 focus:outline-none"
+                    />
+                    <p className="text-[11px] text-stone-500 leading-relaxed">
+                      في أول تجربة فقط، قد يصلك إيميل لتأكيد عنوانك — افتحه واضغط <strong>Activate Form</strong> مرة واحدة، وبعدها كل طلب جديد يصلك مباشرة إلى بريدك (وليس شرطاً تفعيل أي شيء في نتلايفي).
                     </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 font-mono text-[11px]" dir="ltr">
-                      <div className="px-3 py-2 rounded-lg bg-white border border-stone-200 text-stone-800">
-                        <strong>TELEGRAM_BOT_TOKEN</strong> = (التوكن من BotFather)
-                      </div>
-                      <div className="px-3 py-2 rounded-lg bg-white border border-stone-200 text-stone-800">
-                        <strong>TELEGRAM_CHAT_ID</strong> = (رقم Id الخاص بك)
-                      </div>
-                    </div>
                   </div>
 
-                  {telegramFeedback && (
+                  {emailFeedback && (
                     <div
                       className={`p-3 rounded-xl text-xs font-bold border ${
-                        telegramFeedback.type === 'success'
+                        emailFeedback.type === 'success'
                           ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                           : 'bg-red-50 border-red-200 text-red-700'
                       }`}
                     >
-                      {telegramFeedback.text}
+                      {emailFeedback.text}
                     </div>
                   )}
 
                   <div className="flex flex-wrap items-center gap-3">
                     <button
                       type="button"
-                      disabled={telegramTesting}
-                      onClick={handleSendTestTelegram}
-                      className="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white font-bold text-xs flex items-center gap-2 transition-colors cursor-pointer"
+                      disabled={emailTesting}
+                      onClick={handleSendTestEmail}
+                      className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-xs flex items-center gap-2 transition-colors cursor-pointer"
                     >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>{telegramTesting ? 'جاري إرسال التجربة...' : 'إرسال رسالة تجريبية إلى تلغرام'}</span>
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>{emailTesting ? 'جاري إرسال التجربة...' : 'إرسال طلب تجريبي إلى الإيميل'}</span>
                     </button>
                   </div>
                 </div>
@@ -8867,62 +8725,151 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 {/* How To Play Steps Editor (Add Modal) */}
-                <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5">
-                  <div className="flex items-center justify-between">
+                <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-xs font-black text-stone-900">
-                      خطوات "كيف أبدأ التحقيق؟" ({newHowToPlaySteps.length})
+                      قسم "{newHowToPlayTitle || 'كيف تبدأ التحقيق؟'}" ({newShowHowToPlay ? `${newHowToPlaySteps.length} خطوات` : 'محذوف / مخفي'})
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setNewShowHowToPlay((v) => !v)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer border ${
+                          newShowHowToPlay
+                            ? 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100'
+                            : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                        }`}
+                      >
+                        {newShowHowToPlay ? 'حذف / إخفاء هذا الجزء' : 'إعادة إظهار هذا الجزء'}
+                      </button>
+                      {newShowHowToPlay && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setNewHowToPlaySteps((prev) => [
+                              ...prev,
+                              { title: 'خطوة تحقيق جديدة', subtitle: 'وصف مختصر للخطوة' }
+                            ])
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-stone-900 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          + إضافة خطوة
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {newShowHowToPlay && (
+                    <>
+                      <input
+                        type="text"
+                        value={newHowToPlayTitle}
+                        onChange={(e) => setNewHowToPlayTitle(e.target.value)}
+                        placeholder="عنوان القسم (مثال: كيف تبدأ التحقيق؟)"
+                        className="w-full bg-white border border-stone-300 rounded-xl px-3 py-1.5 text-xs font-bold text-stone-900"
+                      />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {newHowToPlaySteps.map((st, idx) => (
+                          <div key={idx} className="p-2.5 rounded-xl bg-white border border-stone-200 space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10px] font-black text-red-800">الخطوة {idx + 1}</span>
+                              {newHowToPlaySteps.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setNewHowToPlaySteps((prev) => prev.filter((_, i) => i !== idx))}
+                                  className="text-[10px] text-red-700 font-bold cursor-pointer"
+                                >
+                                  حذف
+                                </button>
+                              )}
+                            </div>
+                            <input
+                              type="text"
+                              value={st.title}
+                              onChange={(e) => {
+                                const updated = [...newHowToPlaySteps];
+                                updated[idx] = { ...updated[idx], title: e.target.value };
+                                setNewHowToPlaySteps(updated);
+                              }}
+                              className="w-full bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1 text-xs font-bold"
+                            />
+                            <input
+                              type="text"
+                              value={st.subtitle}
+                              onChange={(e) => {
+                                const updated = [...newHowToPlaySteps];
+                                updated[idx] = { ...updated[idx], subtitle: e.target.value };
+                                setNewHowToPlaySteps(updated);
+                              }}
+                              className="w-full bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1 text-[11px] text-stone-600"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Custom Sections Editor (Add Modal) */}
+                <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-black text-stone-900">
+                      أجزاء إضافية مخصصة (مثل: مميزات التجربة) ({newCustomSections.length})
                     </label>
                     <button
                       type="button"
                       onClick={() =>
-                        setNewHowToPlaySteps((prev) => [
+                        setNewCustomSections((prev) => [
                           ...prev,
-                          { title: 'خطوة تحقيق جديدة', subtitle: 'وصف مختصر للخطوة' }
+                          { title: 'مميزات التجربة', content: '' }
                         ])
                       }
-                      className="px-2.5 py-1 rounded-lg bg-stone-900 text-white text-[11px] font-bold cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-red-800 hover:bg-red-900 text-white text-[11px] font-bold cursor-pointer"
                     >
-                      + إضافة خطوة
+                      + إضافة جزء جديد
                     </button>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {newHowToPlaySteps.map((st, idx) => (
-                      <div key={idx} className="p-2.5 rounded-xl bg-white border border-stone-200 space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-black text-red-800">الخطوة {idx + 1}</span>
-                          {newHowToPlaySteps.length > 1 && (
+                  {newCustomSections.length === 0 ? (
+                    <p className="text-[11px] text-stone-500">
+                      يمكنك إضافة أي جزء خاص لهذا المنتج مثل «مميزات التجربة» أو «مناسب لمن؟» مع تنسيق كامل للنص.
+                    </p>
+                  ) : (
+                    <div className="space-y-3">
+                      {newCustomSections.map((sec, sIdx) => (
+                        <div key={sIdx} className="p-3 rounded-xl bg-white border border-stone-200 space-y-2">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={sec.title}
+                              onChange={(e) => {
+                                const updated = [...newCustomSections];
+                                updated[sIdx] = { ...updated[sIdx], title: e.target.value };
+                                setNewCustomSections(updated);
+                              }}
+                              placeholder="عنوان الجزء (مثال: مميزات التجربة)"
+                              className="flex-1 bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-stone-900"
+                            />
                             <button
                               type="button"
-                              onClick={() => setNewHowToPlaySteps((prev) => prev.filter((_, i) => i !== idx))}
-                              className="text-[10px] text-red-700 font-bold cursor-pointer"
+                              onClick={() => setNewCustomSections((prev) => prev.filter((_, i) => i !== sIdx))}
+                              className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-bold cursor-pointer"
                             >
-                              حذف
+                              حذف الجزء
                             </button>
-                          )}
+                          </div>
+                          <RichTextEditor
+                            rows={3}
+                            value={sec.content}
+                            onChange={(val) => {
+                              const updated = [...newCustomSections];
+                              updated[sIdx] = { ...updated[sIdx], content: val };
+                              setNewCustomSections(updated);
+                            }}
+                            placeholder="اكتب محتوى الجزء مع العناوين والنقاط..."
+                          />
                         </div>
-                        <input
-                          type="text"
-                          value={st.title}
-                          onChange={(e) => {
-                            const updated = [...newHowToPlaySteps];
-                            updated[idx] = { ...updated[idx], title: e.target.value };
-                            setNewHowToPlaySteps(updated);
-                          }}
-                          className="w-full bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1 text-xs font-bold"
-                        />
-                        <input
-                          type="text"
-                          value={st.subtitle}
-                          onChange={(e) => {
-                            const updated = [...newHowToPlaySteps];
-                            updated[idx] = { ...updated[idx], subtitle: e.target.value };
-                            setNewHowToPlaySteps(updated);
-                          }}
-                          className="w-full bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1 text-[11px] text-stone-600"
-                        />
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-3 gap-3 text-xs">
@@ -9041,88 +8988,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className="flex-1 py-2.5 rounded-xl bg-red-800 hover:bg-red-900 text-white font-bold text-xs shadow-md cursor-pointer transition-colors"
                 >
                   نشر المنتج / القضية في المتجر فوراً
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: ADD COUPON */}
-      {showAddCouponModal && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-stone-950/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-          <div className="w-full max-w-sm bg-white border border-stone-200 rounded-2xl p-6 space-y-4 text-stone-900 shadow-2xl">
-              <div className="flex items-center justify-between border-b border-stone-100 pb-3">
-              <h3 className="font-black text-base text-stone-900">إنشاء كود خصم جديد</h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setCouponFormError(null);
-                  setShowAddCouponModal(false);
-                }}
-                className="text-stone-400 hover:text-stone-700 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {couponFormError && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-900 text-xs font-bold">
-                {couponFormError}
-              </div>
-            )}
-
-            <form onSubmit={handleCreateCoupon} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">رمز الكود (إنجليزي وأرقام فقط) *</label>
-                <input
-                  type="text"
-                  required
-                  dir="ltr"
-                  placeholder="مثال: SARA25"
-                  value={couponCode}
-                  onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-                  className="w-full bg-white border border-stone-300 rounded-xl px-3 py-2 text-xs text-stone-900 focus:outline-none focus:border-red-800 focus:ring-1 focus:ring-red-800 uppercase font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">نسبة الخصم (%) *</label>
-                <input
-                  type="number"
-                  required
-                  value={couponPercent}
-                  onChange={(e) => setCouponPercent(Number(e.target.value))}
-                  className="w-full bg-white border border-stone-300 rounded-xl px-3 py-2 text-xs text-stone-900 focus:outline-none focus:border-red-800 focus:ring-1 focus:ring-red-800 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">الحد الأدنى لقيمة الطلب (ر.ع)</label>
-                <input
-                  type="number"
-                  value={couponMinPurchase}
-                  onChange={(e) => setCouponMinPurchase(Number(e.target.value))}
-                  className="w-full bg-white border border-stone-300 rounded-xl px-3 py-2 text-xs text-stone-900 focus:outline-none focus:border-red-800 focus:ring-1 focus:ring-red-800 font-mono"
-                />
-              </div>
-
-              <div className="flex items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCouponFormError(null);
-                    setShowAddCouponModal(false);
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-bold cursor-pointer transition-colors"
-                >
-                  إلغاء
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-red-800 hover:bg-red-900 text-white font-bold text-xs shadow-md cursor-pointer transition-colors"
-                >
-                  حفظ وتفعيل الكود
                 </button>
               </div>
             </form>
@@ -9550,70 +9415,172 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               {/* How To Play Steps Editor (Edit Modal) */}
-              <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5 text-xs">
-                <div className="flex items-center justify-between">
+              <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="font-black text-stone-900">
-                    خطوات "كيف أبدأ التحقيق؟" ({(editingProduct.howToPlaySteps || []).length})
+                    قسم "{editingProduct.howToPlayTitle || 'كيف تبدأ التحقيق؟'}" ({editingProduct.showHowToPlay === false ? 'محذوف / مخفي' : `${(editingProduct.howToPlaySteps || []).length} خطوات`})
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingProduct({
+                          ...editingProduct,
+                          showHowToPlay: editingProduct.showHowToPlay === false ? true : false
+                        })
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer border ${
+                        editingProduct.showHowToPlay === false
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                          : 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100'
+                      }`}
+                    >
+                      {editingProduct.showHowToPlay === false ? 'إعادة إظهار هذا الجزء' : 'حذف / إخفاء هذا الجزء'}
+                    </button>
+                    {editingProduct.showHowToPlay !== false && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingProduct({
+                            ...editingProduct,
+                            howToPlaySteps: [
+                              ...(editingProduct.howToPlaySteps || []),
+                              { title: 'خطوة تحقيق جديدة', subtitle: 'وصف مختصر للخطوة' }
+                            ]
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-stone-900 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        + إضافة خطوة
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {editingProduct.showHowToPlay !== false && (
+                  <>
+                    <input
+                      type="text"
+                      value={editingProduct.howToPlayTitle ?? 'كيف تبدأ التحقيق؟'}
+                      onChange={(e) => setEditingProduct({ ...editingProduct, howToPlayTitle: e.target.value })}
+                      placeholder="عنوان القسم (مثال: كيف تبدأ التحقيق؟)"
+                      className="w-full bg-white border border-stone-300 rounded-xl px-3 py-1.5 text-xs font-bold text-stone-900"
+                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {(editingProduct.howToPlaySteps || []).map((st, idx) => (
+                        <div key={idx} className="p-2.5 rounded-xl bg-white border border-stone-200 space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-black text-red-800">الخطوة {idx + 1}</span>
+                            {(editingProduct.howToPlaySteps || []).length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingProduct({
+                                    ...editingProduct,
+                                    howToPlaySteps: (editingProduct.howToPlaySteps || []).filter((_, i) => i !== idx)
+                                  })
+                                }
+                                className="text-[10px] text-red-700 font-bold cursor-pointer"
+                              >
+                                حذف
+                              </button>
+                            )}
+                          </div>
+                          <input
+                            type="text"
+                            value={st.title}
+                            onChange={(e) => {
+                              const updated = [...(editingProduct.howToPlaySteps || [])];
+                              updated[idx] = { ...updated[idx], title: e.target.value };
+                              setEditingProduct({ ...editingProduct, howToPlaySteps: updated });
+                            }}
+                            className="w-full bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1 font-bold"
+                          />
+                          <input
+                            type="text"
+                            value={st.subtitle}
+                            onChange={(e) => {
+                              const updated = [...(editingProduct.howToPlaySteps || [])];
+                              updated[idx] = { ...updated[idx], subtitle: e.target.value };
+                              setEditingProduct({ ...editingProduct, howToPlaySteps: updated });
+                            }}
+                            className="w-full bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1 text-[11px] text-stone-600"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Custom Sections Editor (Edit Modal) */}
+              <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-black text-stone-900">
+                    أجزاء إضافية مخصصة (مثل: مميزات التجربة) ({(editingProduct.customSections || []).length})
                   </label>
                   <button
                     type="button"
                     onClick={() =>
                       setEditingProduct({
                         ...editingProduct,
-                        howToPlaySteps: [
-                          ...(editingProduct.howToPlaySteps || []),
-                          { title: 'خطوة تحقيق جديدة', subtitle: 'وصف مختصر للخطوة' }
+                        customSections: [
+                          ...(editingProduct.customSections || []),
+                          { title: 'مميزات التجربة', content: '' }
                         ]
                       })
                     }
-                    className="px-2.5 py-1 rounded-lg bg-stone-900 text-white text-[11px] font-bold cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-red-800 hover:bg-red-900 text-white text-[11px] font-bold cursor-pointer"
                   >
-                    + إضافة خطوة
+                    + إضافة جزء جديد
                   </button>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {(editingProduct.howToPlaySteps || []).map((st, idx) => (
-                    <div key={idx} className="p-2.5 rounded-xl bg-white border border-stone-200 space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-black text-red-800">الخطوة {idx + 1}</span>
-                        {(editingProduct.howToPlaySteps || []).length > 1 && (
+                {(editingProduct.customSections || []).length === 0 ? (
+                  <p className="text-[11px] text-stone-500">
+                    يمكنك إضافة أي جزء خاص لهذا المنتج مثل «مميزات التجربة» أو «مناسب لمن؟» مع تنسيق كامل للنص.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {(editingProduct.customSections || []).map((sec, sIdx) => (
+                      <div key={sIdx} className="p-3 rounded-xl bg-white border border-stone-200 space-y-2">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={sec.title}
+                            onChange={(e) => {
+                              const updated = [...(editingProduct.customSections || [])];
+                              updated[sIdx] = { ...updated[sIdx], title: e.target.value };
+                              setEditingProduct({ ...editingProduct, customSections: updated });
+                            }}
+                            placeholder="عنوان الجزء (مثال: مميزات التجربة)"
+                            className="flex-1 bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-stone-900"
+                          />
                           <button
                             type="button"
                             onClick={() =>
                               setEditingProduct({
                                 ...editingProduct,
-                                howToPlaySteps: (editingProduct.howToPlaySteps || []).filter((_, i) => i !== idx)
+                                customSections: (editingProduct.customSections || []).filter((_, i) => i !== sIdx)
                               })
                             }
-                            className="text-[10px] text-red-700 font-bold cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-bold cursor-pointer"
                           >
-                            حذف
+                            حذف الجزء
                           </button>
-                        )}
+                        </div>
+                        <RichTextEditor
+                          rows={3}
+                          value={sec.content}
+                          onChange={(val) => {
+                            const updated = [...(editingProduct.customSections || [])];
+                            updated[sIdx] = { ...updated[sIdx], content: val };
+                            setEditingProduct({ ...editingProduct, customSections: updated });
+                          }}
+                          placeholder="اكتب محتوى الجزء مع العناوين والنقاط..."
+                        />
                       </div>
-                      <input
-                        type="text"
-                        value={st.title}
-                        onChange={(e) => {
-                          const updated = [...(editingProduct.howToPlaySteps || [])];
-                          updated[idx] = { ...updated[idx], title: e.target.value };
-                          setEditingProduct({ ...editingProduct, howToPlaySteps: updated });
-                        }}
-                        className="w-full bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1 font-bold"
-                      />
-                      <input
-                        type="text"
-                        value={st.subtitle}
-                        onChange={(e) => {
-                          const updated = [...(editingProduct.howToPlaySteps || [])];
-                          updated[idx] = { ...updated[idx], subtitle: e.target.value };
-                          setEditingProduct({ ...editingProduct, howToPlaySteps: updated });
-                        }}
-                        className="w-full bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1 text-[11px] text-stone-600"
-                      />
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Multi-image Gallery Manager for Edit Case */}

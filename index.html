@@ -22,6 +22,21 @@
   </head>
   <body class="bg-white text-[#0B1220] antialiased selection:bg-[#b51a00] selection:text-white">
     <div id="root"></div>
+    <!-- Hidden form for Netlify Forms order email notifications -->
+    <form name="orders" method="POST" data-netlify="true" netlify-honeypot="bot-field" hidden>
+      <input type="hidden" name="form-name" value="orders" />
+      <input type="text" name="bot-field" />
+      <input type="text" name="order_id" />
+      <input type="text" name="customer_name" />
+      <input type="text" name="customer_phone" />
+      <input type="email" name="customer_email" />
+      <input type="text" name="city" />
+      <input type="text" name="items" />
+      <input type="text" name="total" />
+      <input type="text" name="payment_method" />
+      <input type="text" name="payment_status" />
+      <textarea name="notes"></textarea>
+    </form>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
